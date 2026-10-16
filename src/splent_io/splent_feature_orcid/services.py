@@ -1,0 +1,235 @@
+import secrets
+
+from flask import current_app
+from splent_framework.services.BaseService import BaseService
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from splent_io.splent_feature_auth.models import User
+from splent_io.splent_feature_auth.repositories import UserRepository
+from splent_io.splent_feature_identities.oauth import oauth_for
+from splent_io.splent_feature_identities.services import IdentitiesService
+from splent_io.splent_feature_orcid.repositories import OrcidRepository
+from splent_io.splent_feature_profile.models import UserProfile
+from splent_io.splent_feature_profile.repositories import UserProfileRepository
+
+PROVIDER = "orcid"
+
+
+def register_orcid_client(app):
+    """Register ORCID on the product's Authlib registry, once per app."""
+    oauth_for(app).register(
+        name=PROVIDER,
+        client_id=app.config.get("ORCID_CLIENT_ID") or None,
+        client_secret=app.config.get("ORCID_CLIENT_SECRET") or None,
+        access_token_url="https://orcid.org/oauth/token",
+        authorize_url="https://orcid.org/oauth/authorize",
+        client_kwargs={
+            "scope": "/authenticate",
+            "token_endpoint_auth_method": "client_secret_post",
+        },
+    )
+    if not app.config.get("ORCID_CLIENT_ID") or not app.config.get(
+        "ORCID_CLIENT_SECRET"
+    ):
+        app.logger.warning(
+            "ORCID_CLIENT_ID/ORCID_CLIENT_SECRET not configured; ORCID login disabled"
+        )
+
+
+class OrcidService(BaseService):
+    def __init__(self):
+        super().__init__(OrcidRepository())
+        self.user_repository = UserRepository()
+        self.user_profile_repository = UserProfileRepository()
+        self.identities = IdentitiesService()
+
+    @property
+    def orcid_client(self):
+        return oauth_for(current_app).create_client(PROVIDER)
+
+    def get_orcid_user_info(self, token):
+        try:
+            resp = self.orcid_client.get(
+                "https://orcid.org/oauth/userinfo", token=token
+            )
+        except Exception as exc:
+            current_app.logger.exception("ORCID userinfo request failed: %s", exc)
+            return None, "Could not reach ORCID. Please try again."
+
+        if not resp:
+            current_app.logger.error("ORCID userinfo empty response")
+            return None, "ORCID did not return user information. Please try again."
+
+        if resp.status_code != 200:
+            current_app.logger.error(
+                "ORCID userinfo failed (%s): %s",
+                resp.status_code,
+                getattr(resp, "text", None),
+            )
+            if resp.status_code == 429:
+                return (
+                    None,
+                    "ORCID is rate-limiting requests. Please try again in a minute.",
+                )
+            return None, "ORCID user information request failed. Please try again."
+
+        data = resp.json() or {}
+        orcid_id = (data.get("sub") or "").strip()
+        if not orcid_id:
+            current_app.logger.error("ORCID userinfo missing 'sub': %s", data)
+            return None, "ORCID did not provide an ORCID iD. Please try again."
+
+        return data, None
+
+    def _existing_user_for_orcid(self, orcid_id: str):
+        orcid_record = self.repository.get_by_orcid_id(orcid_id)
+        if not orcid_record:
+            return None, orcid_record
+        profile = self.user_profile_repository.get_by_id(orcid_record.profile_id)
+        user = self.user_repository.get_by_id(profile.user_id) if profile else None
+        return user, orcid_record
+
+    def get_linked_user(self, orcid_id: str):
+        """Return the account this ORCID iD is already linked to, if any.
+
+        Accounts created before external identities existed only have the
+        ``Orcid`` row; they are resolved through it and get the missing
+        identity row backfilled.
+        """
+        identity = self.identities.get_identity(PROVIDER, orcid_id)
+        if identity and identity.user_id:
+            return self.user_repository.get_by_id(identity.user_id)
+
+        user, _ = self._existing_user_for_orcid(orcid_id)
+        if user and not identity:
+            self.identities.add_identity(
+                user.id, PROVIDER, orcid_id, provider_username=orcid_id
+            )
+        return user
+
+    def get_or_create_user(self, user_info, email=None):
+        if not user_info:
+            return None, "Missing ORCID user information."
+
+        orcid_id = (user_info.get("sub") or "").strip()
+        try:
+            if not orcid_id:
+                return None, "Missing ORCID iD."
+
+            given_name = (user_info.get("given_name") or "").strip()
+            family_name = (user_info.get("family_name") or "").strip()
+            affiliation = (user_info.get("affiliation") or "").strip()
+
+            # 1. An account already linked to this ORCID iD
+            user = self.get_linked_user(orcid_id)
+            if user:
+                return user, None
+
+            # 2. Never link to an existing account by email: nothing proves the
+            # person owns it (the email is typed by hand), so doing it would let
+            # anyone with an ORCID sign in as someone else. Linking goes through
+            # the connect flow, where the account holder is already signed in.
+            if self.identities.email_in_use(email):
+                return None, (
+                    "An account with this email already exists. Sign in with your usual method "
+                    "and connect ORCID from your profile."
+                )
+
+            # 3. Create new user
+            user = self.user_repository.create(
+                commit=False,
+                email=email,
+                password=secrets.token_urlsafe(24),
+                active=True,
+            )
+            profile_data = {
+                "user_id": user.id,
+                "name": given_name,
+                "surname": family_name,
+            }
+            # uvlhub's affiliation, when the product's profile has the column.
+            if hasattr(UserProfile, "affiliation"):
+                profile_data["affiliation"] = affiliation
+            profile = self.user_profile_repository.create(commit=False, **profile_data)
+            self.repository.create(
+                commit=False, orcid_id=orcid_id, profile_id=profile.id
+            )
+            self.identities.add_identity(
+                user.id,
+                PROVIDER,
+                orcid_id,
+                provider_username=orcid_id,
+                email=email,
+                commit=False,
+            )
+            self.repository.session.commit()
+            return user, None
+
+        except IntegrityError as exc:
+            current_app.logger.warning(
+                "IntegrityError creating ORCID user (%s): %s", orcid_id, exc
+            )
+            self.repository.session.rollback()
+            user, _ = self._existing_user_for_orcid(orcid_id)
+            if user:
+                return user, None
+            return (
+                None,
+                "Could not create your account due to a concurrency issue. Please try again.",
+            )
+
+        except SQLAlchemyError as exc:
+            current_app.logger.exception(
+                "Database error creating ORCID user (%s): %s", orcid_id, exc
+            )
+            self.repository.session.rollback()
+            return (
+                None,
+                "Could not create your account due to a database error. Please try again.",
+            )
+
+    def link_identity(self, user: User, user_info, email=None):
+        """Attach an ORCID identity to an already-authenticated user.
+
+        Writes both the identity row and the ``Orcid`` domain row so the
+        connect flow leaves the account in the same shape an ORCID login
+        would, and a future ORCID login resolves this account by orcid_id.
+        """
+        orcid_id = (user_info.get("sub") or "").strip()
+        if not orcid_id:
+            return None, "Missing ORCID iD."
+
+        email = (email or user_info.get("email") or "").strip().lower() or None
+
+        existing = self.identities.get_identity(PROVIDER, orcid_id)
+        if existing and existing.user_id and existing.user_id != user.id:
+            return None, "This ORCID iD is already linked to another account."
+
+        try:
+            if not existing:
+                self.identities.add_identity(
+                    user.id,
+                    PROVIDER,
+                    orcid_id,
+                    provider_username=orcid_id,
+                    email=email,
+                    commit=False,
+                )
+            profile = getattr(user, "profile", None)
+            if profile and not self.repository.get_by_orcid_id(orcid_id):
+                self.repository.create(
+                    commit=False, orcid_id=orcid_id, profile_id=profile.id
+                )
+            self.repository.session.commit()
+            return user, None
+        except (IntegrityError, SQLAlchemyError) as exc:
+            current_app.logger.warning("Could not link ORCID %s: %s", orcid_id, exc)
+            self.repository.session.rollback()
+            return None, "Could not connect ORCID. Please try again."
+
+    def forget(self, user: User, orcid_id: str) -> None:
+        """Drop the profile's ORCID row after the identity was disconnected."""
+        record = self.repository.get_by_orcid_id(orcid_id)
+        profile = getattr(user, "profile", None)
+        if record and profile and record.profile_id == profile.id:
+            self.repository.delete(record.id)
