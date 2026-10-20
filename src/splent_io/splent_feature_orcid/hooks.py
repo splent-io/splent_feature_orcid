@@ -1,8 +1,13 @@
 """Template hooks for splent_feature_orcid.
 
-uvlhub offers ORCID on the login page (after GitHub), shows the linked iD or
-a "Connect ORCID" link on the edit-profile page (after GitHub), and keeps
+ORCID offers itself on the login page (auth's auth.login.providers) and on
+the sign-up page when the product has one (signup's signup.providers), after
+GitHub. On the edit-profile page it shows the linked iD, or a "Connect ORCID"
+link, as a section of its own (profile's profile.edit.sections), and keeps
 the connect-with-email modal on that page.
+
+Every slot is filled by name, so a product without signup simply has no
+sign-up page to show the button on.
 """
 
 from flask import render_template, request
@@ -10,10 +15,15 @@ from flask_login import current_user
 
 from splent_framework.hooks.template_hooks import register_template_hook
 
+# After GitHub, which takes 10, in every slot both of them fill.
+ORDER = 20
+
 
 def orcid_login_button():
     from splent_io.splent_feature_auth.routes import safe_next_url
 
+    # The login and the sign-up both carry where the reader was heading, in
+    # the query string and, after a failed post, in their form.
     next_url = safe_next_url(request.form.get("next") or request.args.get("next"))
     return render_template("hooks/orcid_login_button.html", next_url=next_url)
 
@@ -38,6 +48,7 @@ def orcid_email_modal():
     return render_template("hooks/orcid_email_modal.html")
 
 
-register_template_hook("auth.login.providers", orcid_login_button, order=20)
-register_template_hook("profile.edit.identities", orcid_profile_row, order=20)
+register_template_hook("auth.login.providers", orcid_login_button, order=ORDER)
+register_template_hook("signup.providers", orcid_login_button, order=ORDER)
+register_template_hook("profile.edit.sections", orcid_profile_row, order=ORDER)
 register_template_hook("layout.scripts", orcid_email_modal)

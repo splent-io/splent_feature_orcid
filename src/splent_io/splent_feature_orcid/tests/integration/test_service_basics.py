@@ -1,5 +1,5 @@
-"""OrcidService basics, ported from uvlhub's orcid tests: the userinfo call
-and get_or_create_user with incomplete input."""
+"""OrcidService basics: the userinfo call and get_or_create_user with
+incomplete input."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch

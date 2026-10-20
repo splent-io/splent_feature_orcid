@@ -141,7 +141,7 @@ def authorize():
     return redirect(next_url or landing_url())
 
 
-# ── Connecting ORCID to the signed-in account (uvlhub's profile routes) ──────
+# ── Connecting ORCID to the signed-in account ────────────────────────────────
 
 
 @orcid_bp.route("/account/connect/orcid")

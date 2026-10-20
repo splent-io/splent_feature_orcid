@@ -1,10 +1,9 @@
 """Service-level tests for ORCID sign-in and account linking.
 
-Ported from uvlhub's account-linking suite. Goal: an ORCID iD always lands
-on the account it is linked to, a sign-in never joins an existing account
-just because the email matches (nothing proves the person owns that
-address), and linking happens from inside the account through the connect
-flow.
+Goal: an ORCID iD always lands on the account it is linked to, a sign-in
+never joins an existing account just because the email matches (nothing
+proves the person owns that address), and linking happens from inside the
+account through the connect flow.
 """
 
 import pytest
@@ -14,9 +13,11 @@ from splent_io.splent_feature_identities.repositories import (
     ExternalIdentityRepository,
 )
 from splent_io.splent_feature_identities.services import IdentitiesService
+from splent_io.splent_feature_orcid import services as orcid_services
 from splent_io.splent_feature_orcid.repositories import OrcidRepository
 from splent_io.splent_feature_orcid.services import OrcidService
 from splent_io.splent_feature_profile.repositories import UserProfileRepository
+from splent_io.splent_feature_profile.services import profile_columns
 
 EMAIL = "ada@example.com"
 PASSWORD = "secret-123456"
@@ -144,9 +145,48 @@ def test_orcid_login_fills_the_profile_from_orcid_data(clean_database):
     profile = user.profile
     assert profile.name == "Ada"
     assert profile.surname == "Lovelace"
-    if hasattr(profile, "affiliation"):  # uvlhub's profile_uvlhub column
-        assert profile.affiliation == "Analytical Engine Co."
     assert profile.get_orcid() == ORCID_INFO["sub"]
+
+
+def _with_an_affiliation_column():
+    if "affiliation" not in profile_columns():
+        pytest.skip("this product's profile keeps no affiliation")
+
+
+def test_orcid_login_fills_the_affiliation_when_the_profile_keeps_one(
+    clean_database,
+):
+    _with_an_affiliation_column()
+
+    user, err = OrcidService().get_or_create_user(ORCID_INFO, email=EMAIL)
+
+    assert err is None
+    assert user.profile.affiliation == "Analytical Engine Co."
+
+
+def test_an_orcid_login_without_an_affiliation_leaves_it_empty(clean_database):
+    _with_an_affiliation_column()
+    info = {key: value for key, value in ORCID_INFO.items() if key != "affiliation"}
+
+    user, err = OrcidService().get_or_create_user(info, email=EMAIL)
+
+    assert err is None
+    assert user.profile.affiliation is None
+
+
+def test_an_orcid_login_creates_the_account_when_the_profile_keeps_no_affiliation(
+    clean_database, monkeypatch
+):
+    """A product without academic_profile: the claim is not kept, and the
+    account is created all the same."""
+    columns = profile_columns() - {"affiliation"}
+    monkeypatch.setattr(orcid_services, "profile_columns", lambda: columns)
+
+    user, err = OrcidService().get_or_create_user(ORCID_INFO, email=EMAIL)
+
+    assert err is None
+    assert user.profile.name == "Ada"
+    assert UserRepository().count() == 1
 
 
 def test_a_refused_orcid_login_leaves_the_existing_account_untouched(

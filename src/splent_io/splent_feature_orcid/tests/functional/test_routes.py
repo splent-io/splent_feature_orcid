@@ -1,12 +1,12 @@
 """HTTP tests for ORCID sign-in and the connect flow.
 
-Ported from uvlhub's account-linking suite. The OAuth boundary is mocked:
-OrcidService.orcid_client is replaced by a fake client and
-get_orcid_user_info returns the userinfo the test chooses.
+The OAuth boundary is mocked: OrcidService.orcid_client is replaced by a
+fake client and get_orcid_user_info returns the userinfo the test chooses.
 """
 
 from unittest.mock import MagicMock, PropertyMock, patch
 
+import pytest
 from flask import redirect
 
 from splent_io.splent_feature_auth.repositories import UserRepository
@@ -83,12 +83,68 @@ def _providers(test_client, user_id):
 # --- entry points -------------------------------------------------------
 
 
+def _providers_block(html, block):
+    """The buttons in the providers block of the page (login-providers,
+    signup-providers): the block holds a label and links, no div of its
+    own, so it ends at the first closing div."""
+    assert block in html, f"no {block} block on the page"
+    start = html.index(block)
+    return html[start : html.index("</div>", start)]
+
+
+def _sections(html):
+    """What profile's edit page draws below its form, to the end of the page."""
+    assert "profile-sections" in html, "no sections below the profile form"
+    return html[html.index("profile-sections") :]
+
+
+def _heading_to_team(html):
+    # url_for may or may not escape the slash in a query value.
+    return "/orcid/login-email?next=/team" in html or (
+        "/orcid/login-email?next=%2Fteam" in html
+    )
+
+
+def _signup_page(test_client, query=""):
+    if "signup.show_signup_form" not in test_client.application.view_functions:
+        pytest.skip("this product has no sign-up page")
+    return test_client.get(f"/signup/{query}").get_data(as_text=True)
+
+
 def test_login_page_offers_orcid(test_client):
     response = test_client.get("/login")
 
     assert response.status_code == 200
-    assert b"/orcid/login-email" in response.data
-    assert b"btn-orcid" in response.data
+    html = response.get_data(as_text=True)
+    block = _providers_block(html, "login-providers")
+    assert "/orcid/login-email" in block
+    assert "btn-orcid" in block
+    # Under the button that logs in with a password.
+    assert html.index('name="submit"') < html.index("btn-orcid")
+
+
+def test_signup_page_offers_orcid_after_the_form(test_client):
+    html = _signup_page(test_client)
+
+    block = _providers_block(html, "signup-providers")
+    assert "/orcid/login-email" in block
+    assert "btn-orcid" in block
+    assert html.index("</form>", html.index('name="submit"')) < html.index("btn-orcid")
+
+
+def test_the_buttons_keep_where_the_reader_was_heading(test_client):
+    login = test_client.get("/login?next=/team").get_data(as_text=True)
+    signup = _signup_page(test_client, "?next=/team")
+
+    assert _heading_to_team(_providers_block(login, "login-providers"))
+    assert _heading_to_team(_providers_block(signup, "signup-providers"))
+
+
+def test_the_buttons_drop_an_offsite_destination(test_client):
+    login = test_client.get("/login?next=https://evil.example/").get_data(as_text=True)
+
+    assert "btn-orcid" in login
+    assert "evil.example" not in _providers_block(login, "login-providers")
 
 
 def test_orcid_login_email_stores_the_email_in_session(test_client):
@@ -282,5 +338,53 @@ def test_profile_offers_connect_orcid_until_it_is_linked(test_client):
 
     body = test_client.get("/profile/edit").data.decode()
     assert '/account/connect/orcid"' not in body
-    assert ORCID_INFO["sub"] in body
-    assert 'data-provider="orcid"' in body
+    sections = _sections(body)
+    assert ORCID_INFO["sub"] in sections
+    assert 'data-provider="orcid"' in sections
+
+
+def test_the_orcid_row_speaks_spanish(test_client, test_app, monkeypatch):
+    supported = list(test_app.config.get("BABEL_SUPPORTED_LOCALES") or ["en"])
+    if "es" not in supported:
+        monkeypatch.setitem(
+            test_app.config, "BABEL_SUPPORTED_LOCALES", [*supported, "es"]
+        )
+    _signup_with_email(test_client)
+    _login(test_client)
+    with test_client.session_transaction() as session:
+        session["locale"] = "es"
+
+    sections = _sections(test_client.get("/profile/edit").data.decode())
+
+    assert "Conectar ORCID" in sections
+
+
+def test_the_orcid_row_is_a_section_below_the_profile_form(test_client):
+    _signup_with_email(test_client)
+    _login(test_client)
+
+    body = test_client.get("/profile/edit").data.decode()
+
+    sections = _sections(body)
+    assert 'data-identity="orcid"' in sections
+    assert "/account/connect/orcid" in sections
+    # Outside the profile form: the row has links and buttons of its own.
+    profile_form_end = body.index("</form>", body.index('name="surname"'))
+    assert profile_form_end < body.index('data-identity="orcid"')
+
+
+# --- /api/v1/profile/me -------------------------------------------------
+
+
+def test_profile_me_sends_the_orcid_id_once_it_is_linked(test_client):
+    _signup_with_email(test_client)
+    _login(test_client)
+
+    before = test_client.get("/api/v1/profile/me").get_json()
+    test_client.get("/account/connect/orcid")
+    _orcid_authorize(test_client, ORCID_INFO)
+    after = test_client.get("/api/v1/profile/me").get_json()
+
+    assert before["orcid"] is None
+    assert after["orcid"] == ORCID_INFO["sub"]
+    assert after["name"] == "Grace"

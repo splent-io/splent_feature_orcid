@@ -11,8 +11,50 @@ from splent_io.splent_feature_identities.services import IdentitiesService
 from splent_io.splent_feature_orcid.repositories import OrcidRepository
 from splent_io.splent_feature_profile.models import UserProfile
 from splent_io.splent_feature_profile.repositories import UserProfileRepository
+from splent_io.splent_feature_profile.services import profile_columns
 
 PROVIDER = "orcid"
+
+# What ORCID says about a person beyond the name, by the profile column that
+# keeps it. profile has none of these columns itself. A feature that adds one
+# to UserProfile (academic_profile adds affiliation) gets it filled when an
+# account is created through ORCID, and a product without one does not keep
+# it.
+PROFILE_CLAIMS = {"affiliation": "affiliation"}
+
+
+def profile_extras(user_info) -> dict:
+    """The ORCID claims the product's profile has a column for.
+
+    Asked of profile's own list of columns, so this works whichever feature
+    added the column. A claim that is missing, empty or not text is stored
+    as no value at all.
+    """
+    columns = profile_columns()
+    extras = {}
+    for claim, column in PROFILE_CLAIMS.items():
+        if column in columns:
+            value = user_info.get(claim)
+            value = value.strip() if isinstance(value, str) else ""
+            extras[column] = _fit_column(value, column) or None
+    return extras
+
+
+def _fit_column(value: str, column: str) -> str:
+    # Cut to what the column holds: a long claim must not stop the account
+    # from being created.
+    found = UserProfile.__table__.columns.get(column)
+    length = getattr(getattr(found, "type", None), "length", None)
+    return value[:length] if length else value
+
+
+def orcid_payload(user, profile) -> dict:
+    """The profile's ORCID iD for /api/v1/profile/me, None when it has none.
+
+    A form that fills in the author of a deposit reads it from there.
+    """
+    record = OrcidRepository().get_by_profile_id(profile.id)
+    return {"orcid": record.orcid_id if record else None}
 
 
 def register_orcid_client(app):
@@ -118,7 +160,6 @@ class OrcidService(BaseService):
 
             given_name = (user_info.get("given_name") or "").strip()
             family_name = (user_info.get("family_name") or "").strip()
-            affiliation = (user_info.get("affiliation") or "").strip()
 
             # 1. An account already linked to this ORCID iD
             user = self.get_linked_user(orcid_id)
@@ -142,15 +183,13 @@ class OrcidService(BaseService):
                 password=secrets.token_urlsafe(24),
                 active=True,
             )
-            profile_data = {
-                "user_id": user.id,
-                "name": given_name,
-                "surname": family_name,
-            }
-            # uvlhub's affiliation, when the product's profile has the column.
-            if hasattr(UserProfile, "affiliation"):
-                profile_data["affiliation"] = affiliation
-            profile = self.user_profile_repository.create(commit=False, **profile_data)
+            profile = self.user_profile_repository.create(
+                commit=False,
+                user_id=user.id,
+                name=given_name,
+                surname=family_name,
+                **profile_extras(user_info),
+            )
             self.repository.create(
                 commit=False, orcid_id=orcid_id, profile_id=profile.id
             )
