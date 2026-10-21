@@ -55,8 +55,13 @@ def login():
 
     # The email entered at /orcid/login-email is used for a new account (ORCID
     # rarely shares one). When connecting ORCID to an account the user is
-    # already in, we know who they are, so the step is not needed.
-    if not session.get("orcid_connect_mode") and not session.get("orcid_login_email"):
+    # already in, we know who they are, so the step is not needed. Nor is it
+    # in a product without signup, where ORCID opens no accounts.
+    if (
+        not session.get("orcid_connect_mode")
+        and not session.get("orcid_login_email")
+        and orcid_service.opens_accounts()
+    ):
         return redirect(
             url_for("orcid.login_email", next=next_url)
             if next_url
@@ -118,18 +123,27 @@ def authorize():
         login_email or user_info.get("email") or ""
     ).strip().lower() or None
 
-    # A new account needs an email; send people without one and without a
-    # prior ORCID link back to the email step.
-    if not effective_email and not service.get_linked_user(orcid_id):
-        flash(
-            "Please enter your email so we can find or create your account.",
-            "danger",
-        )
-        return redirect(
-            url_for("orcid.login_email", next=next_url)
-            if next_url
-            else url_for("orcid.login_email")
-        )
+    if not service.get_linked_user(orcid_id):
+        # Linked to nobody, so this sign-in would open an account. A product
+        # without signup refuses it here, before asking for an email it
+        # would never use.
+        refusal = service.new_account_refusal()
+        if refusal:
+            flash(refusal, "danger")
+            return _back_to_login(next_url)
+
+        # A new account needs an email; send people without one back to the
+        # email step.
+        if not effective_email:
+            flash(
+                "Please enter your email so we can find or create your account.",
+                "danger",
+            )
+            return redirect(
+                url_for("orcid.login_email", next=next_url)
+                if next_url
+                else url_for("orcid.login_email")
+            )
 
     user, err = service.get_or_create_user(user_info, effective_email)
     if err:

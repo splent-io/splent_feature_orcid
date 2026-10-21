@@ -227,3 +227,66 @@ def test_orcid_login_does_not_join_a_github_account_with_the_same_email(
     assert orcid_user is None and err is not None
     assert UserRepository().count() == 1
     assert _providers(github_user.id) == {"github"}
+
+
+# --- a product without signup opens no accounts ------------------------
+
+
+@pytest.fixture
+def without_signup(test_app, monkeypatch):
+    """The product as if it did not install signup, which opens
+    registration."""
+    monkeypatch.delitem(test_app.blueprints, "signup", raising=False)
+
+
+def test_with_signup_an_unlinked_orcid_opens_an_account(test_app, clean_database):
+    if "signup" not in test_app.blueprints:
+        pytest.skip("the product does not install signup")
+
+    user, err = OrcidService().get_or_create_user(ORCID_INFO, email=EMAIL)
+
+    assert err is None
+    assert user is not None
+    assert UserRepository().count() == 1
+
+
+def test_without_signup_an_unlinked_orcid_opens_no_account(
+    clean_database, without_signup
+):
+    user, err = OrcidService().get_or_create_user(ORCID_INFO, email=EMAIL)
+
+    assert user is None
+    assert "administrator" in err
+    assert UserRepository().count() == 0
+    assert OrcidRepository().get_by_orcid_id(ORCID_INFO["sub"]) is None
+
+
+def test_without_signup_the_refusal_says_nothing_about_an_existing_account(
+    clean_database, without_signup
+):
+    """The same words whether or not the typed email has an account."""
+    _signup_with_email()
+
+    _, taken = OrcidService().get_or_create_user(ORCID_INFO, email=EMAIL)
+    _, free = OrcidService().get_or_create_user(ORCID_INFO, email="new@example.com")
+
+    assert taken == free
+
+
+def test_without_signup_a_linked_orcid_still_signs_in(clean_database, without_signup):
+    account = _signup_with_email()
+    OrcidService().link_identity(account, ORCID_INFO, email=EMAIL)
+
+    user, err = OrcidService().get_or_create_user(ORCID_INFO, email=None)
+
+    assert err is None
+    assert user.id == account.id
+
+
+def test_without_signup_orcid_can_still_be_connected(clean_database, without_signup):
+    account = _signup_with_email()
+
+    user, err = OrcidService().link_identity(account, ORCID_INFO, email=EMAIL)
+
+    assert err is None and user.id == account.id
+    assert _providers(account.id) == {"orcid"}

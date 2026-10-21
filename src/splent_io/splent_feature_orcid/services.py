@@ -14,6 +14,14 @@ from splent_io.splent_feature_profile.repositories import UserProfileRepository
 from splent_io.splent_feature_profile.services import profile_columns
 
 PROVIDER = "orcid"
+# The name people know the provider by, in the messages they read.
+PROVIDER_NAME = "ORCID"
+
+# The refusal in a product without signup, when identities is too old to
+# word it (see new_account_refusal).
+CLOSED_REGISTRATION_FALLBACK = (
+    "New accounts are opened by an administrator. Ask an administrator for access."
+)
 
 # What ORCID says about a person beyond the name, by the profile column that
 # keeps it. profile has none of these columns itself. A feature that adds one
@@ -46,6 +54,38 @@ def _fit_column(value: str, column: str) -> str:
     found = UserProfile.__table__.columns.get(column)
     length = getattr(getattr(found, "type", None), "length", None)
     return value[:length] if length else value
+
+
+def opens_accounts(identities=None) -> bool:
+    """Whether signing in with ORCID may open a new account here.
+
+    identities decides, for every provider alike: only a product that
+    installs signup opens accounts. registration_is_open is new in the
+    identities released with this version of orcid. Against an older
+    identities, which has no such method, the same question is asked here
+    (is signup's blueprint registered) instead of raising AttributeError.
+    """
+    identities = IdentitiesService() if identities is None else identities
+    if hasattr(identities, "registration_is_open"):
+        return identities.registration_is_open()
+    return "signup" in current_app.blueprints
+
+
+def new_account_refusal(identities=None) -> str | None:
+    """None when signing in with ORCID may open an account here, otherwise
+    the translated message that refuses it.
+
+    The message is identities', the same for every provider.
+    closed_registration_message is new in the identities released with this
+    version of orcid, so against an older one, which has no such method,
+    the refusal is a plain English sentence instead of an AttributeError.
+    """
+    identities = IdentitiesService() if identities is None else identities
+    if opens_accounts(identities):
+        return None
+    if hasattr(identities, "closed_registration_message"):
+        return identities.closed_registration_message(PROVIDER_NAME)
+    return CLOSED_REGISTRATION_FALLBACK
 
 
 def orcid_payload(user, profile) -> dict:
@@ -88,6 +128,12 @@ class OrcidService(BaseService):
     @property
     def orcid_client(self):
         return oauth_for(current_app).create_client(PROVIDER)
+
+    def opens_accounts(self) -> bool:
+        return opens_accounts(self.identities)
+
+    def new_account_refusal(self) -> str | None:
+        return new_account_refusal(self.identities)
 
     def get_orcid_user_info(self, token):
         try:
@@ -166,7 +212,14 @@ class OrcidService(BaseService):
             if user:
                 return user, None
 
-            # 2. Never link to an existing account by email: nothing proves the
+            # 2. A product without signup is closed: an administrator opens
+            # its accounts, and ORCID is not a way around that. Asked before
+            # the email, so the refusal says nothing about who has an account.
+            refusal = self.new_account_refusal()
+            if refusal:
+                return None, refusal
+
+            # 3. Never link to an existing account by email: nothing proves the
             # person owns it (the email is typed by hand), so doing it would let
             # anyone with an ORCID sign in as someone else. Linking goes through
             # the connect flow, where the account holder is already signed in.
@@ -176,7 +229,7 @@ class OrcidService(BaseService):
                     "and connect ORCID from your profile."
                 )
 
-            # 3. Create new user
+            # 4. Create new user
             user = self.user_repository.create(
                 commit=False,
                 email=email,

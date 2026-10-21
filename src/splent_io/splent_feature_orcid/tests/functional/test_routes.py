@@ -4,10 +4,14 @@ The OAuth boundary is mocked: OrcidService.orcid_client is replaced by a
 fake client and get_orcid_user_info returns the userinfo the test chooses.
 """
 
+import re
+from types import SimpleNamespace
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
-from flask import redirect
+from flask import redirect, render_template, url_for
+from splent_framework.assets.asset_registry import get_assets
+from splent_framework.hooks.template_hooks import get_template_hooks
 
 from splent_io.splent_feature_auth.repositories import UserRepository
 from splent_io.splent_feature_identities.repositories import (
@@ -388,3 +392,177 @@ def test_profile_me_sends_the_orcid_id_once_it_is_linked(test_client):
     assert before["orcid"] is None
     assert after["orcid"] == ORCID_INFO["sub"]
     assert after["name"] == "Grace"
+
+
+# --- a product without signup ------------------------------------------
+
+
+@pytest.fixture
+def without_signup(test_app, monkeypatch):
+    """The product as if it did not install signup, which opens
+    registration. Its pages stay routed; only the check sees it gone."""
+    monkeypatch.delitem(test_app.blueprints, "signup", raising=False)
+
+
+def _flashes(test_client):
+    with test_client.session_transaction() as sess:
+        return [message for _category, message in sess.get("_flashes", [])]
+
+
+def _in_spanish(test_client, test_app, monkeypatch):
+    supported = list(test_app.config.get("BABEL_SUPPORTED_LOCALES") or ["en"])
+    if "es" not in supported:
+        monkeypatch.setitem(
+            test_app.config, "BABEL_SUPPORTED_LOCALES", [*supported, "es"]
+        )
+    with test_client.session_transaction() as sess:
+        sess["locale"] = "es"
+
+
+def test_with_signup_an_unlinked_orcid_opens_an_account(test_client, test_app):
+    if "signup" not in test_app.blueprints:
+        pytest.skip("the product does not install signup")
+
+    _orcid_authorize(
+        test_client, ORCID_INFO, session_updates={"orcid_login_email": EMAIL}
+    )
+
+    assert _count_users(test_client) == 1
+    assert _logged_in_user_id(test_client) is not None
+
+
+def test_without_signup_an_unlinked_orcid_opens_no_account(test_client, without_signup):
+    response = _orcid_authorize(
+        test_client, ORCID_INFO, session_updates={"orcid_login_email": EMAIL}
+    )
+
+    assert response.status_code == 302
+    assert response.location.endswith("/login")
+    assert _count_users(test_client) == 0
+    assert _logged_in_user_id(test_client) is None
+    assert any("Ask an administrator for access" in m for m in _flashes(test_client))
+
+
+def test_without_signup_the_refusal_comes_before_the_email_step(
+    test_client, without_signup
+):
+    """No email is asked for an account that will not be opened."""
+    response = _orcid_authorize(test_client, ORCID_INFO)
+
+    assert "/orcid/login-email" not in response.location
+    assert response.location.endswith("/login")
+    assert _count_users(test_client) == 0
+
+
+def test_without_signup_the_refusal_speaks_spanish(
+    test_client, test_app, monkeypatch, without_signup
+):
+    _in_spanish(test_client, test_app, monkeypatch)
+
+    _orcid_authorize(
+        test_client, ORCID_INFO, session_updates={"orcid_login_email": EMAIL}
+    )
+
+    assert any("Pide acceso a un administrador" in m for m in _flashes(test_client))
+
+
+def test_without_signup_a_linked_orcid_still_signs_in(test_client, without_signup):
+    account_id = _signup_with_email(test_client)
+    _login(test_client)
+    test_client.get("/account/connect/orcid")
+    _orcid_authorize(test_client, ORCID_INFO)
+    test_client.get("/logout")
+
+    response = _orcid_authorize(test_client, ORCID_INFO)
+
+    assert response.status_code == 302
+    assert _logged_in_user_id(test_client) == str(account_id)
+
+
+def test_without_signup_orcid_can_still_be_connected(test_client, without_signup):
+    account_id = _signup_with_email(test_client)
+    _login(test_client)
+    test_client.get("/account/connect/orcid")
+
+    response = _orcid_authorize(test_client, ORCID_INFO)
+
+    assert response.location.endswith("/profile/edit")
+    assert _providers(test_client, account_id) == {"orcid"}
+
+
+def test_without_signup_the_button_goes_straight_to_orcid(test_client, without_signup):
+    block = _providers_block(
+        test_client.get("/login").get_data(as_text=True), "login-providers"
+    )
+
+    assert "btn-orcid" in block
+    assert "/orcid/login" in block
+    assert "/orcid/login-email" not in block
+
+
+def test_without_signup_the_sign_in_skips_the_email_step(test_client, without_signup):
+    with patch.object(
+        OrcidService,
+        "orcid_client",
+        new_callable=PropertyMock,
+        return_value=_fake_client(),
+    ):
+        response = test_client.get("/orcid/login")
+
+    assert response.status_code == 302
+    assert response.location.startswith("https://orcid.org/oauth/authorize")
+
+
+# --- ORCID's colours ------------------------------------------------------
+
+
+def _tag_with_class(html, css_class):
+    match = re.search(rf"<a\b[^>]*\b{css_class}\b[^>]*>", html, re.S)
+    assert match, f"no element with {css_class}"
+    return match.group(0)
+
+
+def test_the_button_carries_no_inline_style(test_client):
+    html = test_client.get("/login").get_data(as_text=True)
+
+    assert "style=" not in _tag_with_class(html, "btn-orcid")
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_the_profile_row_carries_no_inline_style(test_app, linked):
+    identity = SimpleNamespace(provider_id=ORCID_INFO["sub"]) if linked else None
+
+    with test_app.test_request_context():
+        html = render_template("hooks/orcid_profile_row.html", identity=identity)
+
+    assert 'data-identity="orcid"' in html
+    assert "style=" not in html
+    assert "#A6CE39" not in html.upper()
+
+
+def test_the_stylesheet_is_registered_for_the_public_shell(test_app):
+    with test_app.test_request_context():
+        href = url_for("orcid.assets", subfolder="css", filename="orcid.css")
+
+        assert any(asset.startswith(href) for asset in get_assets("css"))
+
+
+def test_the_app_shell_loads_the_stylesheet(test_client):
+    from splent_io.splent_feature_orcid.hooks import orcid_stylesheet
+
+    assert orcid_stylesheet in get_template_hooks("layout.head.css")
+    html = test_client.get("/login").get_data(as_text=True)
+
+    assert "orcid.css" in html
+
+
+def test_the_stylesheet_holds_orcids_green(test_client, test_app):
+    with test_app.test_request_context():
+        href = url_for("orcid.assets", subfolder="css", filename="orcid.css")
+
+    response = test_client.get(href)
+
+    assert response.status_code == 200
+    css = response.get_data(as_text=True)
+    assert ".btn.btn-orcid" in css
+    assert "#a6ce39" in css

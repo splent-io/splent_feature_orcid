@@ -36,9 +36,31 @@ whatever the product has and overrides nothing.
 | `signup.providers` | signup, when the product has it | The same button, after the sign-up form |
 | `profile.edit.sections` | profile | The linked iD with a disconnect button, or a "Connect ORCID" link |
 | `layout.scripts` | the product's layout | The connect-with-email modal, on the edit-profile page only |
+| `layout.head.css` | the product's app shell | Its stylesheet, `assets/css/orcid.css` |
 
 It takes order 20 in the first three, after GitHub's 10. The button carries
 where the reader was heading (`?next=`), and only a path on this site.
+
+ORCID's green is in `assets/css/orcid.css`, never on the elements. The public
+shell loads the file from the asset registry (`register_asset`), and the app
+shell, which does not render the registry, through `layout.head.css`. A
+product that wants another look overrides `.btn.btn-orcid` and the
+`orcid-identity__*` classes in a stylesheet of its own.
+
+## A product without signup
+
+A product that does not install `splent_feature_signup` is closed, and its
+accounts are opened by an administrator. ORCID follows the rule identities
+holds for every provider.
+
+| Visitor | With signup | Without signup |
+|---|---|---|
+| Signs in with an ORCID iD already linked | Signed in | Signed in |
+| Connects ORCID from their profile | Linked | Linked |
+| Signs in with an ORCID iD linked to nobody | Asked for an email, then a new account is opened | Sent back to the login page with a translated message that asks them to request access from an administrator, or to connect ORCID from their profile if they have an account |
+
+Without signup the ORCID button goes straight to ORCID, since the email step
+only serves a new account.
 
 ## What it adds to the profile
 

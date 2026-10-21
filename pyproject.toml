@@ -40,7 +40,7 @@ routes     = ["/account/connect/orcid", "/account/connect/orcid-with-email", "/o
 blueprints = ["orcid_bp"]
 models     = ["Orcid"]
 commands   = []
-hooks      = ["auth.login.providers", "layout.scripts", "profile.edit.sections", "signup.providers"]
+hooks      = ["auth.login.providers", "layout.head.css", "layout.scripts", "profile.edit.sections", "signup.providers"]
 services   = ["OrcidService"]
 signals    = []
 translations = ["es"]
@@ -56,7 +56,7 @@ signals  = ["identity-disconnected"]
 services  = ["OrcidService"]
 templates = ["hooks/orcid_email_modal.html", "hooks/orcid_login_button.html", "hooks/orcid_profile_row.html", "orcid/login_email.html"]
 models    = ["Orcid"]
-hooks     = ["auth.login.providers", "layout.scripts", "profile.edit.sections", "signup.providers"]
+hooks     = ["auth.login.providers", "layout.head.css", "layout.scripts", "profile.edit.sections", "signup.providers"]
 routes    = true
 
 # ── Configuration ─────────────────────────────────────────────────────────────
