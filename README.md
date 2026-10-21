@@ -84,7 +84,12 @@ refiners of `UserProfile`, such as academic_profile, which adds
 `register_profile_payload` and `profile_columns` are new in the profile
 released with this version. Against an older profile ORCID still starts.
 It reads the columns from the `UserProfile` table instead, and leaves the
-`orcid` key out with a warning in the log.
+`orcid` key out with a warning in the log. An older profile's edit page
+also opens no `profile.edit.sections` slot, so it shows no ORCID row, and
+the iD cannot be connected or disconnected from the profile. Signing in
+with ORCID works as usual. Only a missing module or function counts as an
+older profile. An error inside profile's own code stops the start as it
+is, rather than passing for one.
 
 ## Translations
 

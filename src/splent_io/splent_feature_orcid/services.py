@@ -22,13 +22,20 @@ def from_profile(module: str, name: str):
     no payload module at all), so they are looked up here rather than
     imported at the top of the file, where they would stop the product
     from starting.
+
+    Only a missing module or a missing name means an older profile. An
+    import that fails inside profile's module (a dependency it cannot
+    import, an error in its code) is raised as it is, so it is not taken
+    for an older profile and hidden.
     """
+    qualified = f"splent_io.splent_feature_profile.{module}"
     try:
-        return getattr(
-            import_module(f"splent_io.splent_feature_profile.{module}"), name
-        )
-    except (ImportError, AttributeError):
+        found = import_module(qualified)
+    except ModuleNotFoundError as e:
+        if e.name != qualified:
+            raise
         return None
+    return getattr(found, name, None)
 
 
 def table_columns() -> set[str]:

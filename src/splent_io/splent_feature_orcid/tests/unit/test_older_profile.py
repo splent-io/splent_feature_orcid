@@ -69,6 +69,29 @@ def test_without_profile_columns_the_columns_are_read_from_the_table(older, how)
     assert resolve_profile_columns() is table_columns
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        ModuleNotFoundError("No module named 'markdown'", name="markdown"),
+        ImportError("cannot import name 'thing' from 'somewhere'"),
+        AttributeError("'NoneType' object has no attribute 'config'"),
+    ],
+    ids=["a dependency it lacks", "a name its import lacks", "an error in its code"],
+)
+def test_a_profile_that_fails_to_import_is_not_taken_for_an_older_one(
+    monkeypatch, error
+):
+    # Only a missing module or name is an older profile. Anything that goes
+    # wrong inside profile's module is raised, never hidden as one.
+    def failing(name):
+        raise error
+
+    monkeypatch.setattr(orcid_services, "import_module", failing)
+
+    with pytest.raises(type(error)):
+        from_profile("payload", "register_profile_payload")
+
+
 def test_the_table_has_the_columns_profile_columns_answers():
     columns = table_columns()
 
