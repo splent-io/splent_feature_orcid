@@ -19,6 +19,11 @@ def init_feature(app):
     inject_config(app)
     register_service(app, "OrcidService", OrcidService)
     register_orcid_client(app)
+    # get_orcid() on profile's UserProfile, declared in pyproject.toml
+    # ([tool.splent.refinement]). The framework applies the declared
+    # extension before this runs; calling it again is a no-op that keeps the
+    # feature working where nothing reads the declaration (a script that
+    # builds the app by hand).
     refine_model("UserProfile", UserProfileOrcidMixin)
     # The "orcid" key of profile's /api/v1/profile/me. An older profile,
     # which has neither the endpoint nor register_profile_payload, gets a

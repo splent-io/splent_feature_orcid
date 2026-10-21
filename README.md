@@ -66,6 +66,7 @@ only serves a new account.
 
 | What | How | Needs |
 |---|---|---|
+| `get_orcid()` on profile's `UserProfile`, the linked iD or `None`, which dataset authors and the API read | A refinement declared in `pyproject.toml` (`[tool.splent.refinement]`), applied by the framework when the product starts | profile |
 | The `orcid` key of `/api/v1/profile/me`, the linked iD or `null` | profile's `register_profile_payload` | profile |
 | The affiliation of an account created through ORCID, when ORCID sends one | Written when the profile has an `affiliation` column, read from profile's `profile_columns()` | academic_profile, or any feature that adds the column |
 
@@ -75,6 +76,10 @@ only serves a new account.
 
 Without academic_profile the affiliation is not kept and the account is
 created all the same.
+
+`get_orcid()` is a method and adds no column. It sits beside the other
+refiners of `UserProfile`, such as academic_profile, which adds
+`affiliation` to the same model, so a product can have both.
 
 `register_profile_payload` and `profile_columns` are new in the profile
 released with this version. Against an older profile ORCID still starts.

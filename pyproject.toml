@@ -59,6 +59,17 @@ models    = ["Orcid"]
 hooks     = ["auth.login.providers", "layout.head.css", "layout.scripts", "profile.edit.sections", "signup.providers"]
 routes    = true
 
+# ── Refinement ────────────────────────────────────────────────────────────────
+# Extends profile's UserProfile with get_orcid(), the linked iD that dataset
+# authors and the API read. Methods only: the iD lives in this feature's own
+# orcid table. Declared so the boot checks it against the other refiners of
+# UserProfile (academic_profile adds affiliation) before applying it.
+[tool.splent.refinement]
+refines = "splent_feature_profile"
+
+[tool.splent.refinement.extends]
+models = [{ target = "UserProfile", mixin = "UserProfileOrcidMixin" }]
+
 # ── Configuration ─────────────────────────────────────────────────────────────
 # What this feature reads from the environment, and what it falls back to.
 # One line per variable, the value being the default.
