@@ -76,6 +76,11 @@ only serves a new account.
 Without academic_profile the affiliation is not kept and the account is
 created all the same.
 
+`register_profile_payload` and `profile_columns` are new in the profile
+released with this version. Against an older profile ORCID still starts.
+It reads the columns from the `UserProfile` table instead, and leaves the
+`orcid` key out with a warning in the log.
+
 ## Translations
 
 The edit-profile row ships with a Spanish catalog.

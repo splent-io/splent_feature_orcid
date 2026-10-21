@@ -6,10 +6,9 @@ from splent_framework.services.service_locator import register_service
 from splent_io.splent_feature_orcid.models import UserProfileOrcidMixin
 from splent_io.splent_feature_orcid.services import (
     OrcidService,
-    orcid_payload,
     register_orcid_client,
+    register_orcid_payload,
 )
-from splent_io.splent_feature_profile.payload import register_profile_payload
 
 orcid_bp = create_blueprint(__name__)
 
@@ -21,8 +20,10 @@ def init_feature(app):
     register_service(app, "OrcidService", OrcidService)
     register_orcid_client(app)
     refine_model("UserProfile", UserProfileOrcidMixin)
-    # The "orcid" key of profile's /api/v1/profile/me.
-    register_profile_payload(orcid_payload)
+    # The "orcid" key of profile's /api/v1/profile/me. An older profile,
+    # which has neither the endpoint nor register_profile_payload, gets a
+    # warning in the log instead of an ImportError at start.
+    register_orcid_payload(app)
     # ORCID's colours on its button and its profile row, for the public
     # shell. The app shell gets the same file through layout.head.css.
     register_asset(

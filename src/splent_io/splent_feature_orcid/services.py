@@ -1,4 +1,5 @@
 import secrets
+from importlib import import_module
 
 from flask import current_app
 from splent_framework.services.BaseService import BaseService
@@ -11,7 +12,42 @@ from splent_io.splent_feature_identities.services import IdentitiesService
 from splent_io.splent_feature_orcid.repositories import OrcidRepository
 from splent_io.splent_feature_profile.models import UserProfile
 from splent_io.splent_feature_profile.repositories import UserProfileRepository
-from splent_io.splent_feature_profile.services import profile_columns
+
+
+def from_profile(module: str, name: str):
+    """profile's ``name`` from its ``module``, None when it has none.
+
+    profile_columns and register_profile_payload are new in the profile
+    released with this version of orcid. An older profile has neither (and
+    no payload module at all), so they are looked up here rather than
+    imported at the top of the file, where they would stop the product
+    from starting.
+    """
+    try:
+        return getattr(
+            import_module(f"splent_io.splent_feature_profile.{module}"), name
+        )
+    except (ImportError, AttributeError):
+        return None
+
+
+def table_columns() -> set[str]:
+    """UserProfile's columns read from its table, its refiners' included.
+
+    What profile_columns answers, for an older profile that has no such
+    function.
+    """
+    return {column.key for column in UserProfile.__table__.columns}
+
+
+def resolve_profile_columns():
+    """profile's profile_columns, or table_columns when profile is older."""
+    return from_profile("services", "profile_columns") or table_columns
+
+
+# Looked up, not imported: an older profile has no profile_columns and the
+# import would stop the product from starting (see from_profile).
+profile_columns = resolve_profile_columns()
 
 PROVIDER = "orcid"
 # The name people know the provider by, in the messages they read.
@@ -95,6 +131,24 @@ def orcid_payload(user, profile) -> dict:
     """
     record = OrcidRepository().get_by_profile_id(profile.id)
     return {"orcid": record.orcid_id if record else None}
+
+
+def register_orcid_payload(app) -> bool:
+    """Add the "orcid" key to profile's /api/v1/profile/me.
+
+    An older profile has no register_profile_payload (see from_profile):
+    the key is left out with a warning and the rest of ORCID works.
+    Answers whether the key was added.
+    """
+    register = from_profile("payload", "register_profile_payload")
+    if register is None:
+        app.logger.warning(
+            "The installed profile has no register_profile_payload, so the "
+            "ORCID iD is left out of /api/v1/profile/me"
+        )
+        return False
+    register(orcid_payload)
+    return True
 
 
 def register_orcid_client(app):
