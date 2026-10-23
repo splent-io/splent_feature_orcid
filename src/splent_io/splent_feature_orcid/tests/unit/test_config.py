@@ -60,3 +60,18 @@ def test_the_sandbox_reaches_the_registered_client(monkeypatch):
     # A timeout on every request, from identities.
     assert client.client_kwargs["default_timeout"] > 0
     assert oauth_provider("orcid", app).label == "ORCID"
+
+
+def test_the_sign_in_asks_for_authenticate_unless_told_otherwise(monkeypatch):
+    monkeypatch.delenv("ORCID_SCOPE", raising=False)
+
+    assert _settings().config["ORCID_SCOPE"] == "/authenticate"
+
+
+def test_the_scope_reaches_the_registered_client(monkeypatch):
+    monkeypatch.setenv("ORCID_SCOPE", " /read-limited ")
+    app = _settings()
+
+    register_orcid(app)
+
+    assert oauth_client("orcid", app).client_kwargs["scope"] == "/read-limited"

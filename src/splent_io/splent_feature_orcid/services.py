@@ -3,9 +3,10 @@
 identities runs the sign-in, the callback, the connect and the opening of
 a new account for every provider. What only ORCID knows is here: its
 endpoints under ORCID_BASE_URL (the sandbox in development and tests), its
-scope, and how to read who signed in from its userinfo endpoint. ORCID
-verifies no address it could hand over, so a new account always asks for
-one, which counts as not verified.
+scope (ORCID_SCOPE), and how to read who signed in from its userinfo
+endpoint. ORCID verifies no address it could hand over, so a new account
+always asks for one, which counts as not verified until its holder follows
+the link identities mails to it.
 """
 
 import re
@@ -28,6 +29,9 @@ PROVIDER = "orcid"
 PROVIDER_NAME = "ORCID"
 #: Where ORCID lives when ORCID_BASE_URL says nothing.
 DEFAULT_BASE_URL = "https://orcid.org"
+#: What the sign-in asks ORCID for when ORCID_SCOPE says nothing: the iD and
+#: the name, which is all a sign-in needs.
+DEFAULT_SCOPE = "/authenticate"
 
 # An iD: four groups of four characters, the last one a check digit or X.
 _ORCID_ID = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
@@ -97,7 +101,9 @@ def orcid_url(identity) -> str:
 
 
 def orcid_provider(config=None) -> OAuthProvider:
-    """ORCID as a provider of identities' flow, on ORCID_BASE_URL."""
+    """ORCID as a provider of identities' flow, on ORCID_BASE_URL and with
+    ORCID_SCOPE."""
+    config = config if config is not None else current_app.config
     base = base_url(config)
     return OAuthProvider(
         name=PROVIDER,
@@ -108,7 +114,7 @@ def orcid_provider(config=None) -> OAuthProvider:
         client_id_setting="ORCID_CLIENT_ID",
         client_secret_setting="ORCID_CLIENT_SECRET",
         fetch_account=fetch_orcid_account,
-        scope="/authenticate",
+        scope=(config.get("ORCID_SCOPE") or DEFAULT_SCOPE).strip(),
         client_kwargs={"token_endpoint_auth_method": "client_secret_post"},
         account_url=orcid_url,
     )

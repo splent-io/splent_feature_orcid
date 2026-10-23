@@ -9,7 +9,7 @@ app logs a warning at start, and whoever tries is told it is not available.
 
 import os
 
-from splent_io.splent_feature_orcid.services import DEFAULT_BASE_URL
+from splent_io.splent_feature_orcid.services import DEFAULT_BASE_URL, DEFAULT_SCOPE
 
 
 def inject_config(app):
@@ -20,5 +20,6 @@ def inject_config(app):
             "ORCID_BASE_URL": (
                 os.getenv("ORCID_BASE_URL", "").strip() or DEFAULT_BASE_URL
             ).rstrip("/"),
+            "ORCID_SCOPE": os.getenv("ORCID_SCOPE", "").strip() or DEFAULT_SCOPE,
         }
     )

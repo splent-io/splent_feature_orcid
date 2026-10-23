@@ -25,6 +25,7 @@ product starts. What this feature provides and requires is listed in the
 | `ORCID_CLIENT_ID` | empty | The client id of the application registered at https://orcid.org/developer-tools |
 | `ORCID_CLIENT_SECRET` | empty | Its secret |
 | `ORCID_BASE_URL` | `https://orcid.org` | The ORCID the application is registered with. `https://sandbox.orcid.org` for development and tests, whose iDs and credentials only exist there |
+| `ORCID_SCOPE` | `/authenticate` | What the sign-in asks ORCID for. `/authenticate` gives the iD and the name, all a sign-in needs. A product that reads or writes records on ORCID asks for more, and registers its application for it |
 
 Without both credentials ORCID sign-in is off: the app logs a warning at
 start, and whoever tries is told it is not available. The sign-in, the

@@ -51,7 +51,7 @@ docker     = []
 features = ["auth", "identities", "profile"]
 features_manual = ["profile"]
 features_optional = ["academic_profile", "signup"]
-env_vars = ["ORCID_BASE_URL", "ORCID_CLIENT_ID", "ORCID_CLIENT_SECRET"]
+env_vars = ["ORCID_BASE_URL", "ORCID_CLIENT_ID", "ORCID_CLIENT_SECRET", "ORCID_SCOPE"]
 signals  = []
 
 [tool.splent.contract.extensible]
@@ -97,3 +97,7 @@ ORCID_CLIENT_SECRET = ""
 # The ORCID the application is registered with. https://sandbox.orcid.org
 # for development and tests, whose iDs and credentials only exist there.
 ORCID_BASE_URL = "https://orcid.org"
+# What the sign-in asks ORCID for. /authenticate gives the iD and the name,
+# which is all a sign-in needs; a product that reads or writes records on
+# ORCID asks for more, and registers the application for it.
+ORCID_SCOPE = "/authenticate"
