@@ -8,7 +8,9 @@ class OrcidBehavior(TaskSet):
 
     @task
     def index(self):
-        response = self.client.get("/orcid/login-email")
+        # The login page, where the ORCID button is: the button itself goes
+        # to ORCID, which a load test must not reach.
+        response = self.client.get("/login")
 
         if response.status_code != 200:
             print(f"Orcid entry page failed: {response.status_code}")
