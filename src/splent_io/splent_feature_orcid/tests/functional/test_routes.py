@@ -54,6 +54,28 @@ def _connect(test_client):
     return _orcid_round_trip(test_client, "/account/connect/orcid")
 
 
+def _link(mailbox, email=EMAIL):
+    """The path of the link identities mailed to ``email`` last, or None."""
+    for _to, _subject, body in reversed(mailbox.to(email)):
+        found = re.search(r"https?://[^/\s]+(/account/complete-signup/\S+)", body)
+        if found:
+            return found.group(1)
+    return None
+
+
+def _open_with_typed_address(test_client, mailbox, **form):
+    """ORCID, the last step with a typed address, and, where the product
+    confirms addresses, the link mailed to it and ORCID once more."""
+    _orcid_round_trip(test_client)
+    data = {"email": EMAIL, "name": "Grace", "surname": "Hopper", **form}
+    response = test_client.post(COMPLETE, data=data)
+    link = _link(mailbox, data["email"])
+    if link is None:
+        return response
+    test_client.get(link)
+    return test_client.get("/orcid/authorize?code=x&state=y")
+
+
 def _count_users(test_client):
     with test_client.application.app_context():
         return UserRepository().count()
@@ -204,7 +226,7 @@ def test_an_unlinked_orcid_asks_for_the_details_of_a_new_account(test_client, or
     assert 'value="Grace"' in html and 'value="Hopper"' in html
 
 
-def test_the_new_account_is_opened_with_the_typed_address_unverified(
+def test_a_typed_address_opens_nothing_until_its_link_is_followed(
     test_client, orcid, mailbox, confirming
 ):
     _orcid_round_trip(test_client)
@@ -214,30 +236,59 @@ def test_the_new_account_is_opened_with_the_typed_address_unverified(
     )
 
     assert response.location.endswith("/login")
-    account = _account(test_client)
-    # Waiting for confirmemail's link, which went to the typed address.
-    assert account.active is False
-    assert mailbox.to(EMAIL)
-    assert _providers(test_client, account.id) == {"orcid"}
+    assert _account(test_client) is None
     assert _logged_in_user_id(test_client) is None
-    with test_client.application.app_context():
-        identity = ExternalIdentityRepository().get_by_provider_id("orcid", ORCID_ID)
-        assert identity.provider_email_verified is None
+    [(_to, subject, body)] = mailbox.to(EMAIL)
+    assert subject == "Confirm your address to open your account"
+    # Whoever did not ask knows it from the iD.
+    assert f"signed in with ORCID as {ORCID_ID}" in body
+    assert any(f"We sent a link to {EMAIL}" in m for m in _flashes(test_client))
 
 
-def test_once_confirmed_the_orcid_signs_in(test_client, orcid, mailbox, confirming):
+def test_the_link_and_orcid_once_more_open_the_account(
+    test_client, orcid, mailbox, confirming
+):
     _orcid_round_trip(test_client)
     test_client.post(COMPLETE, data={"email": EMAIL, "name": "Grace", "surname": "H"})
-    with test_client.application.app_context():
-        account = UserRepository().get_by_email(EMAIL, active=False)
-        account.active = True
-        UserRepository().session.commit()
-        account_id = account.id
 
-    response = _orcid_round_trip(test_client)
+    following = test_client.get(_link(mailbox))
+    assert following.location == "https://orcid.org/oauth/authorize"
+    response = test_client.get("/orcid/authorize?code=x&state=y")
 
-    assert _logged_in_user_id(test_client) == str(account_id)
+    account = _account(test_client)
+    assert account.active is True
+    assert _logged_in_user_id(test_client) == str(account.id)
     assert "/login" not in response.location
+    assert _providers(test_client, account.id) == {"orcid"}
+    with test_client.application.app_context():
+        identity = ExternalIdentityRepository().get_by_provider_id("orcid", ORCID_ID)
+        # The address was confirmed here: ORCID verified nothing.
+        assert identity.provider_email_verified is None
+
+    # And from then on ORCID signs in to it.
+    test_client.get("/logout")
+    _orcid_round_trip(test_client)
+    assert _logged_in_user_id(test_client) == str(account.id)
+
+
+def test_the_link_with_another_orcid_opens_nothing(
+    test_client, orcid, mailbox, confirming
+):
+    """Eve types Grace's address after signing in with her own iD. Grace
+    follows the link and signs in with hers: no account holds Grace's
+    address and Eve's iD."""
+    orcid.userinfo["sub"] = "0000-0001-5109-3700"
+    _orcid_round_trip(test_client)
+    test_client.post(COMPLETE, data={"email": EMAIL, "name": "Eve", "surname": "X"})
+    test_client.get("/logout")
+
+    orcid.userinfo["sub"] = ORCID_ID
+    test_client.get(_link(mailbox))
+    response = test_client.get("/orcid/authorize?code=x&state=y")
+
+    assert response.location.endswith(COMPLETE)
+    assert _count_users(test_client) == 0
+    assert _logged_in_user_id(test_client) is None
 
 
 def test_a_typed_address_with_an_account_is_answered_like_a_new_one(
@@ -257,7 +308,9 @@ def test_a_typed_address_with_an_account_is_answered_like_a_new_one(
     assert _count_users(test_client) == 1
     assert _providers(test_client, account_id) == set()
     assert any(f"We sent a link to {EMAIL}" in m for m in _flashes(test_client))
-    assert "Someone tried to open an account" in mailbox.to(EMAIL)[0][1]
+    [(_to, subject, body)] = mailbox.to(EMAIL)
+    assert "Someone tried to open an account" in subject
+    assert _link(mailbox) is None
 
 
 def test_the_affiliation_orcid_gives_is_kept_where_the_profile_has_one(
@@ -272,15 +325,7 @@ def test_the_affiliation_orcid_gives_is_kept_where_the_profile_has_one(
     _orcid_round_trip(test_client)
     html = test_client.get(COMPLETE).get_data(as_text=True)
     assert 'value="Brown University"' in html
-    test_client.post(
-        COMPLETE,
-        data={
-            "email": EMAIL,
-            "name": "Grace",
-            "surname": "Hopper",
-            "affiliation": "Brown University",
-        },
-    )
+    _open_with_typed_address(test_client, mailbox, affiliation="Brown University")
 
     with test_client.application.app_context():
         profile = UserProfileRepository().get_by_column(
@@ -313,12 +358,9 @@ def test_an_offsite_next_url_is_ignored(test_client, orcid):
 
 
 def test_a_repeated_callback_does_not_fork_the_account(test_client, orcid, mailbox):
-    _orcid_round_trip(test_client)
-    test_client.post(COMPLETE, data={"email": EMAIL, "name": "Grace", "surname": "H"})
-    _orcid_round_trip(test_client)
-    test_client.post(
-        COMPLETE, data={"email": "second@example.com", "name": "Grace", "surname": "H"}
-    )
+    _open_with_typed_address(test_client, mailbox)
+    test_client.get("/logout")
+    _open_with_typed_address(test_client, mailbox, email="second@example.com")
 
     assert _count_users(test_client) == 1
 

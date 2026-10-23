@@ -5,12 +5,14 @@ The `orcid` feature of a [SPLENT](https://splent.io) product line.
 Sign in and sign up with ORCID, and connect an ORCID iD to an account from
 its profile. identities runs the sign-in for every provider, and this feature
 describes ORCID to it: its endpoints under `ORCID_BASE_URL` (the sandbox in
-development), its scope, and how to read who signed in from its userinfo
-endpoint. An ORCID iD always signs in to the account it is linked to, and
-never to an existing account because an email matches. A new account is
-opened once the person checks the name ORCID gives and types an address,
-which ORCID never verifies. It needs `auth`, `profile` and `identities`,
-which keeps the linked accounts.
+development), its scope (`ORCID_SCOPE`), and how to read who signed in from
+its userinfo endpoint. An ORCID iD always signs in to the account it is
+linked to, and never to an existing account because an email matches. A new
+account is opened once the person checks the name ORCID gives and types an
+address, which ORCID never verifies: where the product confirms addresses, a
+link goes to it, and the account is opened when the person follows it and
+signs in with the same iD once more (identities' README). It needs `auth`,
+`profile` and `identities`, which keeps the linked accounts.
 
 A SPLENT feature is a Python package that a product composes with others.
 Its models, routes, services, templates and hooks are registered when the
