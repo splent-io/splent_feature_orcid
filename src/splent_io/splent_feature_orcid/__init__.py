@@ -1,9 +1,11 @@
 from splent_framework.assets.asset_registry import register_asset
 from splent_framework.blueprints.base_blueprint import create_blueprint
 from splent_framework.refinement import refine_model
+from splent_framework.services.service_locator import register_service
 
 from splent_io.splent_feature_orcid.models import UserProfileOrcidMixin
 from splent_io.splent_feature_orcid.services import (
+    OrcidService,
     register_orcid,
     register_orcid_payload,
 )
@@ -15,6 +17,8 @@ def init_feature(app):
     from splent_io.splent_feature_orcid.config import inject_config
 
     inject_config(app)
+    # Which iDs are linked here, for a feature that credits them (dataset).
+    register_service(app, "OrcidService", OrcidService)
     # ORCID on identities' registry: identities runs the sign-in, the
     # callback, the connect and the opening of new accounts.
     register_orcid(app)

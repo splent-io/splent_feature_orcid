@@ -125,6 +125,41 @@ def orcid_of(user_id) -> str | None:
     return identity.provider_id if identity else None
 
 
+class OrcidRepository:
+    """The ORCID iDs linked to accounts here, read from identities'
+    external_identity. The feature keeps no table of its own."""
+
+    def get_by_orcid_id(self, orcid_id: str):
+        """The ORCID identity the iD is linked as, or None."""
+        return IdentitiesService().get_identity(PROVIDER, orcid_id)
+
+
+class OrcidService:
+    """The ORCID iDs this product can vouch for, for other features.
+
+    An iD is linked here only once its holder signed in with it through
+    ORCID, so a feature that lets someone credit an iD (dataset's upload
+    API) asks is_linked() first, and never imports this feature: it finds
+    the service through the locator, and does without it when ORCID is not
+    installed. ``repository.get_by_orcid_id`` is what dataset 0.1 calls.
+    """
+
+    def __init__(self):
+        self.repository = OrcidRepository()
+
+    def is_linked(self, orcid_id) -> bool:
+        """Whether the iD (as written, or as its URL) is linked to an
+        account here."""
+        normalized = normalize_orcid(orcid_id)
+        return (
+            normalized is not None
+            and self.repository.get_by_orcid_id(normalized) is not None
+        )
+
+    def orcid_of(self, user_id) -> str | None:
+        return orcid_of(user_id)
+
+
 def from_profile(module: str, name: str):
     """profile's ``name`` from its ``module``, None when it has none.
 

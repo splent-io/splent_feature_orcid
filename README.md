@@ -90,6 +90,21 @@ with a warning in the log. Only a missing module or function counts as an
 older profile. An error inside profile's own code stops the start as it
 is, rather than passing for one.
 
+## Which iDs are linked here
+
+`OrcidService`, on the service locator, tells another feature which iDs this
+product can vouch for: an iD is linked only once its holder signed in with
+it at ORCID. dataset's upload API credits an author's iD only when it is.
+
+| Call | Answers |
+|---|---|
+| `is_linked(orcid_id)` | Whether the iD, as written or as its URL, is linked to an account here |
+| `orcid_of(user_id)` | The account's iD, or `None` |
+| `repository.get_by_orcid_id(orcid_id)` | The ORCID identity in `external_identity`, or `None`. What dataset 0.1 calls |
+
+A feature that uses it finds it through the locator and does without it when
+ORCID is not installed, so it never imports this feature.
+
 ## The orcid table
 
 Earlier versions kept every iD twice: in `external_identity`, which signs

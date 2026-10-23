@@ -33,7 +33,7 @@ cli_version = "1.25.1"
 # and provides.routes_manual (routes built from configuration at
 # registration time, which have no literal path to find in source).
 [tool.splent.contract]
-description = "Sign in and sign up with ORCID, and connect an ORCID iD to an account from its profile"
+description = "Sign in and sign up with ORCID, connect an ORCID iD to an account from its profile, and tell other features which iDs are linked here (OrcidService)"
 archetype = "light"
 
 [tool.splent.contract.provides]
@@ -42,7 +42,7 @@ blueprints = ["orcid_bp"]
 models     = []
 commands   = []
 hooks      = ["auth.login.providers", "layout.head.css", "profile.edit.sections", "signup.providers"]
-services   = []
+services   = ["OrcidService"]
 signals    = []
 translations = ["es"]
 docker     = []
@@ -55,7 +55,7 @@ env_vars = ["ORCID_BASE_URL", "ORCID_CLIENT_ID", "ORCID_CLIENT_SECRET"]
 signals  = []
 
 [tool.splent.contract.extensible]
-services  = []
+services  = ["OrcidService"]
 templates = ["hooks/orcid_login_button.html", "hooks/orcid_profile_row.html"]
 models    = []
 hooks     = ["auth.login.providers", "layout.head.css", "profile.edit.sections", "signup.providers"]
