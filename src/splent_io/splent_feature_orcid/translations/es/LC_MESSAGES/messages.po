@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-10-21 00:49+0200\n"
+"POT-Creation-Date: 2026-10-23 14:28+0000\n"
 "PO-Revision-Date: 2026-10-21 00:18+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: es\n"
@@ -18,11 +18,16 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.18.0\n"
 
-#: src/splent_io/splent_feature_orcid/templates/hooks/orcid_profile_row.html:13
+#: src/splent_io/splent_feature_orcid/services.py:81
+#, python-format
+msgid "%(provider)s did not say who you are. Please try again."
+msgstr "%(provider)s no dijo quién eres. Inténtalo de nuevo."
+
+#: src/splent_io/splent_feature_orcid/templates/hooks/orcid_profile_row.html:16
 msgid "Disconnect"
 msgstr "Desconectar"
 
-#: src/splent_io/splent_feature_orcid/templates/hooks/orcid_profile_row.html:29
+#: src/splent_io/splent_feature_orcid/templates/hooks/orcid_profile_row.html:32
 msgid "Connect ORCID"
 msgstr "Conectar ORCID"
 

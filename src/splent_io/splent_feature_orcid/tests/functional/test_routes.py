@@ -1,41 +1,31 @@
 """HTTP tests for ORCID sign-in and the connect flow.
 
-The OAuth boundary is mocked: OrcidService.orcid_client is replaced by a
-fake client and get_orcid_user_info returns the userinfo the test chooses.
+identities runs the round trip; these tests go through ORCID's own
+addresses with ORCID simulated (conftest.py): the OAuth client the flow
+gets answers the token exchange and /oauth/userinfo as the test chooses,
+so everything from the button to the account is exercised.
 """
 
 import re
 from types import SimpleNamespace
-from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
-from flask import redirect, render_template, url_for
+from flask import render_template, url_for
 from splent_framework.assets.asset_registry import get_assets
 from splent_framework.hooks.template_hooks import get_template_hooks
 
 from splent_io.splent_feature_auth.repositories import UserRepository
+from splent_io.splent_feature_auth.services import email_confirmation_installed
 from splent_io.splent_feature_identities.repositories import (
     ExternalIdentityRepository,
 )
-from splent_io.splent_feature_orcid.services import OrcidService
 from splent_io.splent_feature_profile.repositories import UserProfileRepository
 
 EMAIL = "grace@example.com"
 PASSWORD = "secret-123456"
-ORCID_INFO = {
-    "sub": "0000-0003-4444-5555",
-    "given_name": "Grace",
-    "family_name": "Hopper",
-}
-
-
-def _fake_client():
-    client = MagicMock()
-    client.authorize_redirect.return_value = redirect(
-        "https://orcid.org/oauth/authorize"
-    )
-    client.authorize_access_token.return_value = {"access_token": "token123"}
-    return client
+# What the simulated ORCID answers for (conftest.py), a valid iD.
+ORCID_ID = "0000-0002-1825-0097"
+COMPLETE = "/account/complete-signup"
 
 
 def _logged_in_user_id(test_client):
@@ -54,22 +44,14 @@ def _login(test_client):
     test_client.post("/login", data={"email": EMAIL, "password": PASSWORD})
 
 
-def _orcid_authorize(test_client, user_info, *, session_updates=None):
-    with test_client.session_transaction() as sess:
-        for key, value in (session_updates or {}).items():
-            sess[key] = value
-    with (
-        patch.object(
-            OrcidService,
-            "orcid_client",
-            new_callable=PropertyMock,
-            return_value=_fake_client(),
-        ),
-        patch.object(
-            OrcidService, "get_orcid_user_info", return_value=(user_info, None)
-        ),
-    ):
-        return test_client.get("/orcid/authorize?code=x&state=y")
+def _orcid_round_trip(test_client, path="/orcid/login"):
+    """The button, ORCID, and its callback."""
+    test_client.get(path)
+    return test_client.get("/orcid/authorize?code=x&state=y")
+
+
+def _connect(test_client):
+    return _orcid_round_trip(test_client, "/account/connect/orcid")
 
 
 def _count_users(test_client):
@@ -82,6 +64,26 @@ def _providers(test_client, user_id):
         return {
             i.provider for i in ExternalIdentityRepository().get_all_by_user(user_id)
         }
+
+
+def _flashes(test_client):
+    with test_client.session_transaction() as sess:
+        return [message for _category, message in sess.get("_flashes", [])]
+
+
+def _account(test_client, email=EMAIL):
+    with test_client.application.app_context():
+        users = UserRepository()
+        return users.get_by_email(email, active=True) or users.get_by_email(
+            email, active=False
+        )
+
+
+@pytest.fixture
+def confirming(test_app):
+    with test_app.app_context():
+        if not email_confirmation_installed():
+            pytest.skip("the product confirms no addresses")
 
 
 # --- entry points -------------------------------------------------------
@@ -104,9 +106,7 @@ def _sections(html):
 
 def _heading_to_team(html):
     # url_for may or may not escape the slash in a query value.
-    return "/orcid/login-email?next=/team" in html or (
-        "/orcid/login-email?next=%2Fteam" in html
-    )
+    return "/orcid/login?next=/team" in html or "/orcid/login?next=%2Fteam" in html
 
 
 def _signup_page(test_client, query=""):
@@ -121,7 +121,7 @@ def test_login_page_offers_orcid(test_client):
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     block = _providers_block(html, "login-providers")
-    assert "/orcid/login-email" in block
+    assert 'href="/orcid/login"' in block
     assert "btn-orcid" in block
     # Under the button that logs in with a password.
     assert html.index('name="submit"') < html.index("btn-orcid")
@@ -131,8 +131,7 @@ def test_signup_page_offers_orcid_after_the_form(test_client):
     html = _signup_page(test_client)
 
     block = _providers_block(html, "signup-providers")
-    assert "/orcid/login-email" in block
-    assert "btn-orcid" in block
+    assert 'href="/orcid/login"' in block
     assert html.index("</form>", html.index('name="submit"')) < html.index("btn-orcid")
 
 
@@ -151,130 +150,207 @@ def test_the_buttons_drop_an_offsite_destination(test_client):
     assert "evil.example" not in _providers_block(login, "login-providers")
 
 
-def test_orcid_login_email_stores_the_email_in_session(test_client):
-    response = test_client.post("/orcid/login-email", data={"email": EMAIL})
-
-    assert response.status_code == 302
-    assert response.location.endswith("/orcid/login")
-    with test_client.session_transaction() as sess:
-        assert sess["orcid_login_email"] == EMAIL
-
-
-def test_orcid_login_email_page_carries_csrf_token(test_client):
-    response = test_client.get("/orcid/login-email")
-
-    assert response.status_code == 200
-    assert b'name="csrf_token"' in response.data
+def test_the_email_step_is_gone(test_client):
+    """ORCID shares no verified address, and one typed before knowing
+    whether an account will be opened served nobody. identities asks for
+    it only when the sign-in opens a new account."""
+    assert test_client.get("/orcid/login-email").status_code == 404
+    assert test_client.post("/account/connect/orcid-with-email").status_code == 404
 
 
-def test_orcid_login_without_an_email_redirects_to_the_email_step(test_client):
+def test_the_button_goes_straight_to_orcid(test_client, orcid):
     response = test_client.get("/orcid/login")
 
     assert response.status_code == 302
-    assert response.location.endswith("/orcid/login-email")
+    assert response.location == "https://orcid.org/oauth/authorize"
+    # The callback registered with ORCID.
+    assert orcid.redirect_uri.endswith("/orcid/authorize")
 
 
-def test_orcid_login_with_an_email_goes_to_orcid(test_client):
-    with test_client.session_transaction() as sess:
-        sess["orcid_login_email"] = EMAIL
-    with patch.object(
-        OrcidService,
-        "orcid_client",
-        new_callable=PropertyMock,
-        return_value=_fake_client(),
-    ):
-        response = test_client.get("/orcid/login")
+def test_the_sandbox_is_a_setting(test_client, test_app, orcid, monkeypatch):
+    monkeypatch.setitem(test_app.config, "ORCID_BASE_URL", "https://sandbox.orcid.org")
+
+    response = _orcid_round_trip(test_client)
+
+    assert test_client.get("/orcid/login").location == (
+        "https://sandbox.orcid.org/oauth/authorize"
+    )
+    assert orcid.requests == ["https://sandbox.orcid.org/oauth/userinfo"]
+    assert response.location.endswith(COMPLETE)
+
+
+def test_without_credentials_orcid_is_not_available(test_client):
+    response = test_client.get("/orcid/login")
 
     assert response.status_code == 302
-    assert response.location.startswith("https://orcid.org/oauth/authorize")
+    assert response.location.endswith("/login")
+    assert _flashes(test_client) == ["Signing in with ORCID is not available here."]
 
 
 # --- sign-in ------------------------------------------------------------
 
 
-def test_orcid_callback_creates_and_signs_in_a_new_account(test_client):
-    response = _orcid_authorize(
-        test_client, ORCID_INFO, session_updates={"orcid_login_email": EMAIL}
-    )
+def test_an_unlinked_orcid_asks_for_the_details_of_a_new_account(test_client, orcid):
+    response = _orcid_round_trip(test_client)
 
     assert response.status_code == 302
-    assert _count_users(test_client) == 1
-    assert _logged_in_user_id(test_client) is not None
+    assert response.location.endswith(COMPLETE)
+    assert _count_users(test_client) == 0
+
+    html = test_client.get(COMPLETE).get_data(as_text=True)
+    assert f"You signed in with ORCID as {ORCID_ID}" in html
+    # ORCID verifies no address, so the person gives one.
+    assert 'name="email"' in html
+    assert 'value="Grace"' in html and 'value="Hopper"' in html
 
 
-def test_orcid_callback_with_the_email_of_an_existing_account_is_refused(
-    test_client,
+def test_the_new_account_is_opened_with_the_typed_address_unverified(
+    test_client, orcid, mailbox, confirming
 ):
-    """Anyone can type someone else's email in the ORCID step."""
+    _orcid_round_trip(test_client)
+
+    response = test_client.post(
+        COMPLETE, data={"email": EMAIL, "name": "Grace", "surname": "Hopper"}
+    )
+
+    assert response.location.endswith("/login")
+    account = _account(test_client)
+    # Waiting for confirmemail's link, which went to the typed address.
+    assert account.active is False
+    assert mailbox.to(EMAIL)
+    assert _providers(test_client, account.id) == {"orcid"}
+    assert _logged_in_user_id(test_client) is None
+    with test_client.application.app_context():
+        identity = ExternalIdentityRepository().get_by_provider_id("orcid", ORCID_ID)
+        assert identity.provider_email_verified is None
+
+
+def test_once_confirmed_the_orcid_signs_in(test_client, orcid, mailbox, confirming):
+    _orcid_round_trip(test_client)
+    test_client.post(COMPLETE, data={"email": EMAIL, "name": "Grace", "surname": "H"})
+    with test_client.application.app_context():
+        account = UserRepository().get_by_email(EMAIL, active=False)
+        account.active = True
+        UserRepository().session.commit()
+        account_id = account.id
+
+    response = _orcid_round_trip(test_client)
+
+    assert _logged_in_user_id(test_client) == str(account_id)
+    assert "/login" not in response.location
+
+
+def test_a_typed_address_with_an_account_is_answered_like_a_new_one(
+    test_client, orcid, mailbox, confirming
+):
+    """Anyone can type someone else's email after an ORCID sign-in: they
+    learn nothing, the holder is told, and no account or link is made."""
     account_id = _signup_with_email(test_client)
 
-    response = _orcid_authorize(
-        test_client, ORCID_INFO, session_updates={"orcid_login_email": EMAIL}
+    _orcid_round_trip(test_client)
+    response = test_client.post(
+        COMPLETE, data={"email": EMAIL, "name": "Eve", "surname": "X"}
     )
 
-    assert response.status_code == 302
-    assert "/login" in response.location
+    assert response.location.endswith("/login")
     assert _logged_in_user_id(test_client) is None
     assert _count_users(test_client) == 1
     assert _providers(test_client, account_id) == set()
+    assert any(f"We sent a link to {EMAIL}" in m for m in _flashes(test_client))
+    assert "Someone tried to open an account" in mailbox.to(EMAIL)[0][1]
 
 
-def test_repeated_orcid_callback_does_not_fork_the_account(test_client):
-    _orcid_authorize(
-        test_client, ORCID_INFO, session_updates={"orcid_login_email": EMAIL}
+def test_the_affiliation_orcid_gives_is_kept_where_the_profile_has_one(
+    test_client, orcid, mailbox
+):
+    from splent_io.splent_feature_profile.models import UserProfile
+
+    if "affiliation" not in UserProfile.__table__.columns:
+        pytest.skip("no feature adds an affiliation to the profile")
+    orcid.userinfo["affiliation"] = "Brown University"
+
+    _orcid_round_trip(test_client)
+    html = test_client.get(COMPLETE).get_data(as_text=True)
+    assert 'value="Brown University"' in html
+    test_client.post(
+        COMPLETE,
+        data={
+            "email": EMAIL,
+            "name": "Grace",
+            "surname": "Hopper",
+            "affiliation": "Brown University",
+        },
     )
+
+    with test_client.application.app_context():
+        profile = UserProfileRepository().get_by_column(
+            "user_id", _account(test_client).id
+        )[0]
+        assert profile.affiliation == "Brown University"
+
+
+def test_a_linked_orcid_signs_in_and_honours_a_safe_next_url(test_client, orcid):
+    account_id = _signup_with_email(test_client)
+    _login(test_client)
+    _connect(test_client)
     test_client.get("/logout")
-    _orcid_authorize(
-        test_client, ORCID_INFO, session_updates={"orcid_login_email": EMAIL}
+
+    response = _orcid_round_trip(test_client, "/orcid/login?next=/team")
+
+    assert _logged_in_user_id(test_client) == str(account_id)
+    assert response.location.endswith("/team")
+
+
+def test_an_offsite_next_url_is_ignored(test_client, orcid):
+    _signup_with_email(test_client)
+    _login(test_client)
+    _connect(test_client)
+    test_client.get("/logout")
+
+    response = _orcid_round_trip(test_client, "/orcid/login?next=https://evil.example/")
+
+    assert "evil.example" not in response.location
+
+
+def test_a_repeated_callback_does_not_fork_the_account(test_client, orcid, mailbox):
+    _orcid_round_trip(test_client)
+    test_client.post(COMPLETE, data={"email": EMAIL, "name": "Grace", "surname": "H"})
+    _orcid_round_trip(test_client)
+    test_client.post(
+        COMPLETE, data={"email": "second@example.com", "name": "Grace", "surname": "H"}
     )
 
     assert _count_users(test_client) == 1
 
 
-def test_orcid_callback_without_an_email_bounces_back_instead_of_creating_an_account(
-    test_client,
-):
-    response = _orcid_authorize(test_client, ORCID_INFO)
+def test_orcid_rate_limiting_is_told_and_opens_nothing(test_client, orcid):
+    orcid.status = 429
 
-    assert response.status_code == 302
-    assert "/orcid/login-email" in response.location
-    assert _count_users(test_client) == 0
+    response = _orcid_round_trip(test_client)
 
-
-def test_orcid_callback_uses_the_email_from_the_orcid_claim_when_present(
-    test_client,
-):
-    response = _orcid_authorize(test_client, {**ORCID_INFO, "email": EMAIL})
-
-    assert response.status_code == 302
-    with test_client.application.app_context():
-        account = UserRepository().get_by_email(EMAIL)
-        assert account is not None
-        account_id = account.id
-    assert _providers(test_client, account_id) == {"orcid"}
+    assert response.location.endswith("/login")
+    assert _flashes(test_client) == [
+        "ORCID is rate limiting requests. Please try again in a minute."
+    ]
 
 
-def test_orcid_callback_honours_a_safe_next_url(test_client):
-    response = _orcid_authorize(
-        test_client,
-        ORCID_INFO,
-        session_updates={"orcid_login_email": EMAIL, "orcid_next_url": "/team"},
-    )
+@pytest.mark.parametrize("sub", [None, "", "not-an-id", "0000-0002-1825-0098"])
+def test_an_answer_without_a_valid_id_opens_nothing(test_client, orcid, sub):
+    orcid.userinfo["sub"] = sub
 
-    assert response.location.endswith("/team")
+    response = _orcid_round_trip(test_client)
+
+    assert response.location.endswith("/login")
+    assert _flashes(test_client) == ["ORCID did not say who you are. Please try again."]
 
 
-def test_orcid_callback_ignores_an_offsite_next_url(test_client):
-    response = _orcid_authorize(
-        test_client,
-        ORCID_INFO,
-        session_updates={
-            "orcid_login_email": EMAIL,
-            "orcid_next_url": "https://evil.example/",
-        },
-    )
+def test_a_callback_orcid_does_not_confirm_signs_nobody_in(test_client, orcid):
+    orcid.token_error = ValueError("mismatching_state")
 
-    assert "evil.example" not in response.location
+    response = _orcid_round_trip(test_client)
+
+    assert response.location.endswith("/login")
+    assert _logged_in_user_id(test_client) is None
 
 
 # --- connect flow -------------------------------------------------------
@@ -287,16 +363,11 @@ def test_connect_orcid_requires_login(test_client):
     assert "/login" in response.location
 
 
-def test_connect_orcid_while_logged_in_with_email(test_client):
+def test_connect_orcid_while_logged_in_with_email(test_client, orcid):
     account_id = _signup_with_email(test_client)
     _login(test_client)
 
-    redirect_resp = test_client.get("/account/connect/orcid")
-    assert redirect_resp.status_code == 302
-    with test_client.session_transaction() as sess:
-        assert sess.get("orcid_connect_mode") is True
-
-    response = _orcid_authorize(test_client, ORCID_INFO)
+    response = _connect(test_client)
 
     assert response.status_code == 302
     assert response.location.endswith("/profile/edit")
@@ -304,47 +375,80 @@ def test_connect_orcid_while_logged_in_with_email(test_client):
     assert _providers(test_client, account_id) == {"orcid"}
     with test_client.application.app_context():
         profile = UserRepository().get_by_id(account_id).profile
-        assert profile.get_orcid() == ORCID_INFO["sub"]
+        assert profile.get_orcid() == ORCID_ID
 
 
-def test_disconnecting_orcid_stops_it_from_signing_in_to_the_account(test_client):
+def test_disconnecting_orcid_stops_it_from_signing_in_to_the_account(
+    test_client, orcid
+):
     account_id = _signup_with_email(test_client)
     _login(test_client)
-    test_client.get("/account/connect/orcid")
-    _orcid_authorize(test_client, ORCID_INFO)
+    _connect(test_client)
 
-    response = test_client.post(f"/account/disconnect/orcid/{ORCID_INFO['sub']}")
+    response = test_client.post(f"/account/disconnect/orcid/{ORCID_ID}")
     assert response.status_code == 302
     with test_client.application.app_context():
         assert UserRepository().get_by_id(account_id).profile.get_orcid() is None
     assert _providers(test_client, account_id) == set()
 
     test_client.get("/logout")
-    response = _orcid_authorize(test_client, ORCID_INFO)
+    response = _orcid_round_trip(test_client)
 
-    assert "/orcid/login-email" in response.location
+    assert response.location.endswith(COMPLETE)
     assert _logged_in_user_id(test_client) is None
 
 
 # --- edit profile -------------------------------------------------------
 
 
-def test_profile_offers_connect_orcid_until_it_is_linked(test_client):
+def test_profile_offers_connect_orcid_until_it_is_linked(test_client, orcid):
     _signup_with_email(test_client)
     _login(test_client)
 
     body = test_client.get("/profile/edit").data.decode()
     assert "/account/connect/orcid" in body
-    assert 'id="orcidEmailModal"' in body
+    # The modal that asked for an address to connect with is gone.
+    assert "orcidEmailModal" not in body
 
-    test_client.get("/account/connect/orcid")
-    _orcid_authorize(test_client, ORCID_INFO)
+    _connect(test_client)
 
     body = test_client.get("/profile/edit").data.decode()
     assert '/account/connect/orcid"' not in body
     sections = _sections(body)
-    assert ORCID_INFO["sub"] in sections
+    assert ORCID_ID in sections
     assert 'data-provider="orcid"' in sections
+
+
+def test_the_linked_id_is_a_link_to_its_record(test_client, orcid):
+    _signup_with_email(test_client)
+    _login(test_client)
+    _connect(test_client)
+
+    sections = _sections(test_client.get("/profile/edit").data.decode())
+
+    assert f'href="https://orcid.org/{ORCID_ID}"' in sections
+    assert 'rel="noopener noreferrer"' in sections
+
+
+def test_a_sandbox_id_links_to_the_sandbox(test_client, test_app, orcid, monkeypatch):
+    monkeypatch.setitem(test_app.config, "ORCID_BASE_URL", "https://sandbox.orcid.org")
+    _signup_with_email(test_client)
+    _login(test_client)
+    _connect(test_client)
+
+    sections = _sections(test_client.get("/profile/edit").data.decode())
+
+    assert f'href="https://sandbox.orcid.org/{ORCID_ID}"' in sections
+
+
+def test_the_identities_page_links_the_id_too(test_client, orcid):
+    _signup_with_email(test_client)
+    _login(test_client)
+    _connect(test_client)
+
+    html = test_client.get("/account/identities").get_data(as_text=True)
+
+    assert f'href="https://orcid.org/{ORCID_ID}"' in html
 
 
 def test_the_orcid_row_speaks_spanish(test_client, test_app, monkeypatch):
@@ -380,17 +484,16 @@ def test_the_orcid_row_is_a_section_below_the_profile_form(test_client):
 # --- /api/v1/profile/me -------------------------------------------------
 
 
-def test_profile_me_sends_the_orcid_id_once_it_is_linked(test_client):
+def test_profile_me_sends_the_orcid_id_once_it_is_linked(test_client, orcid):
     _signup_with_email(test_client)
     _login(test_client)
 
     before = test_client.get("/api/v1/profile/me").get_json()
-    test_client.get("/account/connect/orcid")
-    _orcid_authorize(test_client, ORCID_INFO)
+    _connect(test_client)
     after = test_client.get("/api/v1/profile/me").get_json()
 
     assert before["orcid"] is None
-    assert after["orcid"] == ORCID_INFO["sub"]
+    assert after["orcid"] == ORCID_ID
     assert after["name"] == "Grace"
 
 
@@ -404,11 +507,6 @@ def without_signup(test_app, monkeypatch):
     monkeypatch.delitem(test_app.blueprints, "signup", raising=False)
 
 
-def _flashes(test_client):
-    with test_client.session_transaction() as sess:
-        return [message for _category, message in sess.get("_flashes", [])]
-
-
 def _in_spanish(test_client, test_app, monkeypatch):
     supported = list(test_app.config.get("BABEL_SUPPORTED_LOCALES") or ["en"])
     if "es" not in supported:
@@ -419,22 +517,10 @@ def _in_spanish(test_client, test_app, monkeypatch):
         sess["locale"] = "es"
 
 
-def test_with_signup_an_unlinked_orcid_opens_an_account(test_client, test_app):
-    if "signup" not in test_app.blueprints:
-        pytest.skip("the product does not install signup")
-
-    _orcid_authorize(
-        test_client, ORCID_INFO, session_updates={"orcid_login_email": EMAIL}
-    )
-
-    assert _count_users(test_client) == 1
-    assert _logged_in_user_id(test_client) is not None
-
-
-def test_without_signup_an_unlinked_orcid_opens_no_account(test_client, without_signup):
-    response = _orcid_authorize(
-        test_client, ORCID_INFO, session_updates={"orcid_login_email": EMAIL}
-    )
+def test_without_signup_an_unlinked_orcid_opens_no_account(
+    test_client, orcid, without_signup
+):
+    response = _orcid_round_trip(test_client)
 
     assert response.status_code == 302
     assert response.location.endswith("/login")
@@ -443,74 +529,40 @@ def test_without_signup_an_unlinked_orcid_opens_no_account(test_client, without_
     assert any("Ask an administrator for access" in m for m in _flashes(test_client))
 
 
-def test_without_signup_the_refusal_comes_before_the_email_step(
-    test_client, without_signup
-):
-    """No email is asked for an account that will not be opened."""
-    response = _orcid_authorize(test_client, ORCID_INFO)
-
-    assert "/orcid/login-email" not in response.location
-    assert response.location.endswith("/login")
-    assert _count_users(test_client) == 0
-
-
 def test_without_signup_the_refusal_speaks_spanish(
-    test_client, test_app, monkeypatch, without_signup
+    test_client, test_app, monkeypatch, orcid, without_signup
 ):
     _in_spanish(test_client, test_app, monkeypatch)
 
-    _orcid_authorize(
-        test_client, ORCID_INFO, session_updates={"orcid_login_email": EMAIL}
-    )
+    _orcid_round_trip(test_client)
 
     assert any("Pide acceso a un administrador" in m for m in _flashes(test_client))
 
 
-def test_without_signup_a_linked_orcid_still_signs_in(test_client, without_signup):
+def test_without_signup_a_linked_orcid_still_signs_in(
+    test_client, orcid, without_signup
+):
     account_id = _signup_with_email(test_client)
     _login(test_client)
-    test_client.get("/account/connect/orcid")
-    _orcid_authorize(test_client, ORCID_INFO)
+    _connect(test_client)
     test_client.get("/logout")
 
-    response = _orcid_authorize(test_client, ORCID_INFO)
+    response = _orcid_round_trip(test_client)
 
     assert response.status_code == 302
     assert _logged_in_user_id(test_client) == str(account_id)
 
 
-def test_without_signup_orcid_can_still_be_connected(test_client, without_signup):
+def test_without_signup_orcid_can_still_be_connected(
+    test_client, orcid, without_signup
+):
     account_id = _signup_with_email(test_client)
     _login(test_client)
-    test_client.get("/account/connect/orcid")
 
-    response = _orcid_authorize(test_client, ORCID_INFO)
+    response = _connect(test_client)
 
     assert response.location.endswith("/profile/edit")
     assert _providers(test_client, account_id) == {"orcid"}
-
-
-def test_without_signup_the_button_goes_straight_to_orcid(test_client, without_signup):
-    block = _providers_block(
-        test_client.get("/login").get_data(as_text=True), "login-providers"
-    )
-
-    assert "btn-orcid" in block
-    assert "/orcid/login" in block
-    assert "/orcid/login-email" not in block
-
-
-def test_without_signup_the_sign_in_skips_the_email_step(test_client, without_signup):
-    with patch.object(
-        OrcidService,
-        "orcid_client",
-        new_callable=PropertyMock,
-        return_value=_fake_client(),
-    ):
-        response = test_client.get("/orcid/login")
-
-    assert response.status_code == 302
-    assert response.location.startswith("https://orcid.org/oauth/authorize")
 
 
 # --- ORCID's colours ------------------------------------------------------
@@ -530,10 +582,14 @@ def test_the_button_carries_no_inline_style(test_client):
 
 @pytest.mark.parametrize("linked", [False, True])
 def test_the_profile_row_carries_no_inline_style(test_app, linked):
-    identity = SimpleNamespace(provider_id=ORCID_INFO["sub"]) if linked else None
+    identity = SimpleNamespace(provider_id=ORCID_ID) if linked else None
 
     with test_app.test_request_context():
-        html = render_template("hooks/orcid_profile_row.html", identity=identity)
+        html = render_template(
+            "hooks/orcid_profile_row.html",
+            identity=identity,
+            orcid_url=f"https://orcid.org/{ORCID_ID}" if linked else None,
+        )
 
     assert 'data-identity="orcid"' in html
     assert "style=" not in html

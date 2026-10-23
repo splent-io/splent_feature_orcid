@@ -1,15 +1,14 @@
 """orcid against a profile older than the one released with it.
 
-profile_columns and register_profile_payload are new in that profile. An
-older one has neither, and no payload module at all, so orcid looks them
-up instead of importing them: the columns are then read from UserProfile's
-table, and the "orcid" key of /api/v1/profile/me is left out with a
-warning, instead of the product failing to start.
+register_profile_payload is new in that profile. An older one has no
+payload module at all, so orcid looks it up instead of importing it: the
+"orcid" key of /api/v1/profile/me is then left out with a warning, instead
+of the product failing to start.
 """
 
 import logging
 import sys
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 
 import pytest
 from flask import Flask
@@ -19,21 +18,9 @@ from splent_io.splent_feature_orcid.services import (
     from_profile,
     orcid_payload,
     register_orcid_payload,
-    resolve_profile_columns,
-    table_columns,
 )
-from splent_io.splent_feature_profile import services as profile_services
-from splent_io.splent_feature_profile.models import UserProfile
 
-SERVICES = "splent_io.splent_feature_profile.services"
 PAYLOAD = "splent_io.splent_feature_profile.payload"
-
-
-class _Columns(dict):
-    """A table's columns: iterated as columns, looked up by name."""
-
-    def __iter__(self):
-        return iter(self.values())
 
 
 @pytest.fixture
@@ -54,19 +41,6 @@ def older(monkeypatch):
 @pytest.fixture
 def app():
     return Flask(__name__)
-
-
-def test_the_current_profile_answers_the_columns_itself():
-    assert resolve_profile_columns() is profile_services.profile_columns
-    assert orcid_services.profile_columns is profile_services.profile_columns
-
-
-@pytest.mark.parametrize("how", ["missing", "empty"])
-def test_without_profile_columns_the_columns_are_read_from_the_table(older, how):
-    older(SERVICES, how)
-
-    assert from_profile("services", "profile_columns") is None
-    assert resolve_profile_columns() is table_columns
 
 
 @pytest.mark.parametrize(
@@ -90,31 +64,6 @@ def test_a_profile_that_fails_to_import_is_not_taken_for_an_older_one(
 
     with pytest.raises(type(error)):
         from_profile("payload", "register_profile_payload")
-
-
-def test_the_table_has_the_columns_profile_columns_answers():
-    columns = table_columns()
-
-    assert {"id", "user_id", "name", "surname"} <= columns
-    assert columns == {column.key for column in UserProfile.__table__.columns}
-    assert columns == profile_services.profile_columns()
-
-
-def test_the_table_fallback_finds_a_column_a_refiner_added(monkeypatch):
-    table = SimpleNamespace(
-        columns=_Columns(
-            {
-                name: SimpleNamespace(key=name, type=SimpleNamespace(length=None))
-                for name in ("id", "user_id", "name", "surname", "affiliation")
-            }
-        )
-    )
-    monkeypatch.setattr(orcid_services, "UserProfile", SimpleNamespace(__table__=table))
-    monkeypatch.setattr(orcid_services, "profile_columns", table_columns)
-
-    extras = orcid_services.profile_extras({"affiliation": "Analytical Engine Co."})
-
-    assert extras == {"affiliation": "Analytical Engine Co."}
 
 
 def test_the_current_profile_gets_the_orcid_key(monkeypatch, app):

@@ -1,12 +1,10 @@
 from splent_framework.assets.asset_registry import register_asset
 from splent_framework.blueprints.base_blueprint import create_blueprint
 from splent_framework.refinement import refine_model
-from splent_framework.services.service_locator import register_service
 
 from splent_io.splent_feature_orcid.models import UserProfileOrcidMixin
 from splent_io.splent_feature_orcid.services import (
-    OrcidService,
-    register_orcid_client,
+    register_orcid,
     register_orcid_payload,
 )
 
@@ -17,8 +15,9 @@ def init_feature(app):
     from splent_io.splent_feature_orcid.config import inject_config
 
     inject_config(app)
-    register_service(app, "OrcidService", OrcidService)
-    register_orcid_client(app)
+    # ORCID on identities' registry: identities runs the sign-in, the
+    # callback, the connect and the opening of new accounts.
+    register_orcid(app)
     # get_orcid() on profile's UserProfile, declared in pyproject.toml
     # ([tool.splent.refinement]). The framework applies the declared
     # extension before this runs; calling it again is a no-op that keeps the

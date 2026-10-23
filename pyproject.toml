@@ -34,37 +34,39 @@ cli_version = "1.25.1"
 # registration time, which have no literal path to find in source).
 [tool.splent.contract]
 description = "Sign in and sign up with ORCID, and connect an ORCID iD to an account from its profile"
-archetype = "full"
+archetype = "light"
 
 [tool.splent.contract.provides]
-routes     = ["/account/connect/orcid", "/account/connect/orcid-with-email", "/orcid/authorize", "/orcid/login", "/orcid/login-email"]
+routes     = ["/account/connect/orcid", "/orcid/authorize", "/orcid/login"]
 blueprints = ["orcid_bp"]
-models     = ["Orcid"]
+models     = []
 commands   = []
-hooks      = ["auth.login.providers", "layout.head.css", "layout.scripts", "profile.edit.sections", "signup.providers"]
-services   = ["OrcidService"]
+hooks      = ["auth.login.providers", "layout.head.css", "profile.edit.sections", "signup.providers"]
+services   = []
 signals    = []
 translations = ["es"]
 docker     = []
 
 [tool.splent.contract.requires]
 features = ["auth", "identities", "profile"]
+features_manual = ["profile"]
 features_optional = ["academic_profile", "signup"]
-env_vars = ["ORCID_CLIENT_ID", "ORCID_CLIENT_SECRET"]
-signals  = ["identity-disconnected"]
+env_vars = ["ORCID_BASE_URL", "ORCID_CLIENT_ID", "ORCID_CLIENT_SECRET"]
+signals  = []
 
 [tool.splent.contract.extensible]
-services  = ["OrcidService"]
-templates = ["hooks/orcid_email_modal.html", "hooks/orcid_login_button.html", "hooks/orcid_profile_row.html", "orcid/login_email.html"]
-models    = ["Orcid"]
-hooks     = ["auth.login.providers", "layout.head.css", "layout.scripts", "profile.edit.sections", "signup.providers"]
+services  = []
+templates = ["hooks/orcid_login_button.html", "hooks/orcid_profile_row.html"]
+models    = []
+hooks     = ["auth.login.providers", "layout.head.css", "profile.edit.sections", "signup.providers"]
 routes    = true
 
 # ── Refinement ────────────────────────────────────────────────────────────────
 # Extends profile's UserProfile with get_orcid(), the linked iD that dataset
-# authors and the API read. Methods only: the iD lives in this feature's own
-# orcid table. Declared so the boot checks it against the other refiners of
-# UserProfile (academic_profile adds affiliation) before applying it.
+# authors and the API read. Methods only: the iD is the account's ORCID
+# identity in identities' external_identity. Declared so the boot checks it
+# against the other refiners of UserProfile (academic_profile adds
+# affiliation) before applying it.
 [tool.splent.refinement]
 refines = "splent_feature_profile"
 
@@ -86,7 +88,12 @@ models = [{ target = "UserProfile", mixin = "UserProfileOrcidMixin" }]
 # becomes a comma separated string. Keys ending in _HOST_PORT get the
 # product's port offset, so two products can run at once.
 [tool.splent.config]
-# The application registered at https://orcid.org/developer-tools. Without
-# both values ORCID sign-in fails with a message and the app logs a warning.
+# The application registered at https://orcid.org/developer-tools (or at
+# https://sandbox.orcid.org/developer-tools for the sandbox). Without both
+# values ORCID sign-in is off: the app logs a warning at start, and whoever
+# tries is told it is not available.
 ORCID_CLIENT_ID = ""
 ORCID_CLIENT_SECRET = ""
+# The ORCID the application is registered with. https://sandbox.orcid.org
+# for development and tests, whose iDs and credentials only exist there.
+ORCID_BASE_URL = "https://orcid.org"
