@@ -3,6 +3,12 @@ from splent_framework.fixtures.fixtures import *  # noqa: F401,F403
 import pytest
 from flask import redirect
 
+# A sign-in with ORCID opens an account only where the product installs
+# signup (identities' registration_is_open), which orcid does not require.
+# The tests that open one run with signup, and the neutral app of the
+# release gate holds it because the tests import it.
+from splent_io.splent_feature_signup import signup_bp  # noqa: F401
+
 #: Who signs in, unless a test says otherwise: what ORCID's userinfo
 #: endpoint answers for an iD with a valid check digit.
 USERINFO = {
