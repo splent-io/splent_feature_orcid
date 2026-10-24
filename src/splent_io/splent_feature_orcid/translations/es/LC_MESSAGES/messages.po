@@ -31,3 +31,5 @@ msgstr "Desconectar"
 msgid "Connect ORCID"
 msgstr "Conectar ORCID"
 
+msgid "Set a password to disconnect it"
+msgstr "Establece una contraseña para desconectarla"

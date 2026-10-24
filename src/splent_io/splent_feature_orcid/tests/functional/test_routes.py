@@ -75,7 +75,8 @@ def _open_with_typed_address(test_client, mailbox, **form):
     link = _link(mailbox, data["email"])
     if link is None:
         return response
-    test_client.get(link)
+    # The link opens a page with a button, which goes on to ORCID.
+    test_client.post(link)
     return test_client.get("/orcid/authorize?code=x&state=y")
 
 
@@ -254,7 +255,9 @@ def test_the_link_and_orcid_once_more_open_the_account(
     _orcid_round_trip(test_client)
     test_client.post(COMPLETE, data={"email": EMAIL, "name": "Grace", "surname": "H"})
 
-    following = test_client.get(_link(mailbox))
+    # The link opens a page with a button, and the button goes to ORCID.
+    assert test_client.get(_link(mailbox)).status_code == 200
+    following = test_client.post(_link(mailbox))
     assert following.location == "https://orcid.org/oauth/authorize"
     response = test_client.get("/orcid/authorize?code=x&state=y")
 
@@ -286,7 +289,7 @@ def test_the_link_with_another_orcid_opens_nothing(
     test_client.get("/logout")
 
     orcid.userinfo["sub"] = ORCID_ID
-    test_client.get(_link(mailbox))
+    test_client.post(_link(mailbox))
     response = test_client.get("/orcid/authorize?code=x&state=y")
 
     assert response.location.endswith(COMPLETE)
@@ -623,6 +626,38 @@ def test_the_button_carries_no_inline_style(test_client):
     html = test_client.get("/login").get_data(as_text=True)
 
     assert "style=" not in _tag_with_class(html, "btn-orcid")
+
+
+def test_an_account_orcid_opened_sets_a_password_before_disconnecting_it(
+    test_client, orcid, mailbox
+):
+    """Nobody knows its password, so ORCID is its only way in: the row
+    offers a password first, and the disconnect is refused."""
+    _open_with_typed_address(test_client, mailbox)
+    account = _account(test_client)
+    assert account.has_usable_password is False
+
+    page = test_client.get("/profile/edit").get_data(as_text=True)
+    refused = test_client.post(f"/account/disconnect/orcid/{ORCID_ID}")
+
+    assert "data-set-password-first" in page
+    assert "orcid-identity__disconnect" not in page
+    assert refused.location.endswith("/account#password")
+    assert _providers(test_client, account.id) == {"orcid"}
+
+
+@pytest.mark.parametrize("can_disconnect", [False, True])
+def test_the_row_offers_a_password_before_the_last_way_in(test_app, can_disconnect):
+    with test_app.test_request_context():
+        html = render_template(
+            "hooks/orcid_profile_row.html",
+            identity=SimpleNamespace(provider_id=ORCID_ID),
+            orcid_url=f"https://orcid.org/{ORCID_ID}",
+            can_disconnect=can_disconnect,
+        )
+
+    assert ("orcid-identity__disconnect" in html) is can_disconnect
+    assert ("data-set-password-first" in html) is not can_disconnect
 
 
 @pytest.mark.parametrize("linked", [False, True])

@@ -48,7 +48,7 @@ translations = ["es"]
 docker     = []
 
 [tool.splent.contract.requires]
-features = ["auth", "identities", "profile"]
+features = ["auth>=1.23.0", "identities>=0.3.0", "profile"]
 features_manual = ["profile"]
 features_optional = ["academic_profile", "signup"]
 env_vars = ["ORCID_BASE_URL", "ORCID_CLIENT_ID", "ORCID_CLIENT_SECRET", "ORCID_SCOPE"]
