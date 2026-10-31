@@ -27,7 +27,7 @@ ORDER = 20
 
 
 def orcid_login_button():
-    from splent_io.splent_feature_auth.routes import safe_next_url
+    from splent_framework.urls import safe_next_url
 
     # The login and the sign-up both carry where the reader was heading, in
     # the query string and, after a failed post, in their form.
@@ -54,7 +54,7 @@ def orcid_profile_row():
 
 def orcid_stylesheet():
     href = url_for("orcid.assets", subfolder="css", filename="orcid.css")
-    return Markup(f'<link rel="stylesheet" href="{href}">')
+    return Markup('<link rel="stylesheet" href="{}">').format(href)
 
 
 register_template_hook("auth.login.providers", orcid_login_button, order=ORDER)
