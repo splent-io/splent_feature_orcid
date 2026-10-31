@@ -1,17 +1,34 @@
-"""How the environment turns into this feature's settings, and what the
-product's registry gets from them."""
+"""How the environment turns into this feature's settings, through the
+framework, and what the product's registry gets from them."""
+
+import tomllib
+from pathlib import Path
 
 import pytest
 from flask import Flask
 
 from splent_io.splent_feature_identities.oauth import oauth_client, oauth_provider
 from splent_io.splent_feature_orcid.config import inject_config
-from splent_io.splent_feature_orcid.services import register_orcid
+from splent_io.splent_feature_orcid.services import base_url, register_orcid
+
+schema = pytest.importorskip("splent_framework.params.schema")
+runtime = pytest.importorskip("splent_framework.params.runtime")
+
+PYPROJECT = Path(__file__).resolve().parents[5] / "pyproject.toml"
 
 
 def _settings():
+    """An app with this feature's settings resolved as the boot does."""
+    if not PYPROJECT.is_file():
+        pytest.skip("an installed package ships no pyproject.toml")
+    with open(PYPROJECT, "rb") as handle:
+        declared = schema.read_pyproject("splent_feature_orcid", tomllib.load(handle))
     app = Flask(__name__)
+    registry = runtime.ParamRegistry()
+    registry.add(declared)
+    app.extensions[runtime.PARAMS_KEY] = registry
     inject_config(app)
+    runtime.resolve_feature(app, "splent_io.splent_feature_orcid")
     return app
 
 
@@ -32,7 +49,7 @@ def test_orcid_itself_when_nothing_says_otherwise(monkeypatch):
 def test_the_base_url_is_read_without_its_trailing_slash(monkeypatch, value, expected):
     monkeypatch.setenv("ORCID_BASE_URL", value)
 
-    assert _settings().config["ORCID_BASE_URL"] == expected
+    assert base_url(_settings().config) == expected
 
 
 def test_the_credentials_are_empty_unless_set(monkeypatch):
@@ -48,6 +65,7 @@ def test_the_sandbox_reaches_the_registered_client(monkeypatch):
     monkeypatch.setenv("ORCID_BASE_URL", "https://sandbox.orcid.org")
     monkeypatch.setenv("ORCID_CLIENT_ID", "APP-SANDBOX")
     monkeypatch.setenv("ORCID_CLIENT_SECRET", "secret")
+    monkeypatch.delenv("ORCID_SCOPE", raising=False)
     app = _settings()
 
     register_orcid(app)

@@ -14,9 +14,6 @@ orcid_bp = create_blueprint(__name__)
 
 
 def init_feature(app):
-    from splent_io.splent_feature_orcid.config import inject_config
-
-    inject_config(app)
     # Which iDs are linked here, for a feature that credits them (dataset).
     register_service(app, "OrcidService", OrcidService)
     # ORCID on identities' registry: identities runs the sign-in, the
