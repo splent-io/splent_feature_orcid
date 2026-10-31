@@ -4,5 +4,5 @@
    afterwards, and only when the sign-in opens a new account. #}
 <a href="{{ url_for('orcid.login', next=next_url) if next_url else url_for('orcid.login') }}"
 class="btn btn-orcid d-flex align-items-center">
-    ORCID
+    {{ _("Continue with ORCID") }}
 </a>

@@ -153,12 +153,13 @@ def test_login_page_offers_orcid(test_client):
     assert html.index('name="submit"') < html.index("btn-orcid")
 
 
-def test_signup_page_offers_orcid_after_the_form(test_client):
+def test_signup_page_offers_orcid_before_the_form(test_client):
+    # The quick way in, first (UXA-47).
     html = _signup_page(test_client)
 
     block = _providers_block(html, "signup-providers")
     assert 'href="/orcid/login"' in block
-    assert html.index("</form>", html.index('name="submit"')) < html.index("btn-orcid")
+    assert html.index("btn-orcid") < html.index('name="submit"')
 
 
 def test_the_buttons_keep_where_the_reader_was_heading(test_client):
