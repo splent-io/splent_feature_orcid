@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "splent_feature_orcid"
-version = "0.4.1"
+version = "0.5.0"
 readme = "README.md"
 requires-python = ">=3.13"
 license = "LGPL-3.0-or-later"
@@ -27,7 +27,7 @@ cli_version = "1.25.1"
 
 [tool.splent.contract]
 description = "Sign in and sign up with ORCID, connect an ORCID iD to an account from its profile, and tell other features which iDs are linked here (OrcidService)"
-archetype = "light"
+archetype = "full"
 
 [tool.splent.contract.provides]
 routes     = ["/account/connect/orcid", "/orcid/authorize", "/orcid/login"]
