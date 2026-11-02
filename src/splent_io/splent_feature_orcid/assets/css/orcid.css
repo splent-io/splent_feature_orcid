@@ -15,16 +15,16 @@
 .btn.btn-orcid:focus,
 .btn.btn-orcid:focus-visible,
 .btn.btn-orcid:active {
-  --bs-btn-color: #fff;
+  --bs-btn-color: #1b1f0a;
   --bs-btn-bg: #a6ce39;
   --bs-btn-border-color: #a6ce39;
-  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-color: #1b1f0a;
   --bs-btn-hover-bg: #8fbf2f;
   --bs-btn-hover-border-color: #8fbf2f;
-  --bs-btn-active-color: #fff;
+  --bs-btn-active-color: #1b1f0a;
   --bs-btn-active-bg: #8fbf2f;
   --bs-btn-active-border-color: #8fbf2f;
-  color: #fff;
+  color: #1b1f0a;
   background-color: #a6ce39;
   border-color: #a6ce39;
 }
@@ -45,11 +45,11 @@
 /* The profile row: the linked iD in a field that reads as fixed, or a link
    to connect one that looks like the same field. */
 .form-control.orcid-identity__field {
-  background-color: #f8f9fa;
+  background-color: var(--bs-tertiary-bg, #f8f9fa);
 }
 
 .form-control.orcid-identity__connect {
-  color: #495057;
+  color: var(--bs-secondary-color, #495057);
   cursor: pointer;
 }
 
