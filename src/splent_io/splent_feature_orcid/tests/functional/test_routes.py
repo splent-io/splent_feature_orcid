@@ -302,7 +302,8 @@ def test_a_typed_address_with_an_account_is_answered_like_a_new_one(
     test_client, orcid, mailbox, confirming
 ):
     """Anyone can type someone else's email after an ORCID sign-in: they
-    learn nothing, the holder is told, and no account or link is made."""
+    learn nothing, the holder gets the link that connects the ORCID iD, and
+    no account or link is made until that link is followed."""
     account_id = _signup_with_email(test_client)
 
     _orcid_round_trip(test_client)
@@ -316,8 +317,8 @@ def test_a_typed_address_with_an_account_is_answered_like_a_new_one(
     assert _providers(test_client, account_id) == set()
     assert any(f"We sent a link to {EMAIL}" in m for m in _flashes(test_client))
     [(_to, subject, body)] = mailbox.to(EMAIL)
-    assert "Someone tried to open an account" in subject
-    assert _link(mailbox) is None
+    assert "Connect ORCID to your account" in subject
+    assert _link(mailbox) is not None
 
 
 def test_the_affiliation_orcid_gives_is_kept_where_the_profile_has_one(
