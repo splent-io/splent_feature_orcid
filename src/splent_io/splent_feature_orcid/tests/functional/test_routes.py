@@ -194,6 +194,7 @@ def test_the_button_goes_straight_to_orcid(test_client, orcid):
     assert orcid.redirect_uri.endswith("/orcid/authorize")
 
 
+@pytest.mark.opens_accounts
 def test_the_sandbox_is_a_setting(test_client, test_app, orcid, monkeypatch):
     monkeypatch.setitem(test_app.config, "ORCID_BASE_URL", "https://sandbox.orcid.org")
 
@@ -217,6 +218,7 @@ def test_without_credentials_orcid_is_not_available(test_client):
 # --- sign-in ------------------------------------------------------------
 
 
+@pytest.mark.opens_accounts
 def test_an_unlinked_orcid_asks_for_the_details_of_a_new_account(test_client, orcid):
     response = _orcid_round_trip(test_client)
 
@@ -231,6 +233,7 @@ def test_an_unlinked_orcid_asks_for_the_details_of_a_new_account(test_client, or
     assert 'value="Grace"' in html and 'value="Hopper"' in html
 
 
+@pytest.mark.opens_accounts
 def test_a_typed_address_opens_nothing_until_its_link_is_followed(
     test_client, orcid, mailbox, confirming
 ):
@@ -250,6 +253,7 @@ def test_a_typed_address_opens_nothing_until_its_link_is_followed(
     assert any(f"We sent a link to {EMAIL}" in m for m in _flashes(test_client))
 
 
+@pytest.mark.opens_accounts
 def test_the_link_and_orcid_once_more_open_the_account(
     test_client, orcid, mailbox, confirming
 ):
@@ -278,6 +282,7 @@ def test_the_link_and_orcid_once_more_open_the_account(
     assert _logged_in_user_id(test_client) == str(account.id)
 
 
+@pytest.mark.opens_accounts
 def test_the_link_with_another_orcid_opens_nothing(
     test_client, orcid, mailbox, confirming
 ):
@@ -298,6 +303,7 @@ def test_the_link_with_another_orcid_opens_nothing(
     assert _logged_in_user_id(test_client) is None
 
 
+@pytest.mark.opens_accounts
 def test_a_typed_address_with_an_account_is_answered_like_a_new_one(
     test_client, orcid, mailbox, confirming
 ):
@@ -321,6 +327,7 @@ def test_a_typed_address_with_an_account_is_answered_like_a_new_one(
     assert _link(mailbox) is not None
 
 
+@pytest.mark.opens_accounts
 def test_the_affiliation_orcid_gives_is_kept_where_the_profile_has_one(
     test_client, orcid, mailbox
 ):
@@ -365,6 +372,7 @@ def test_an_offsite_next_url_is_ignored(test_client, orcid):
     assert "evil.example" not in response.location
 
 
+@pytest.mark.opens_accounts
 def test_a_repeated_callback_does_not_fork_the_account(test_client, orcid, mailbox):
     _open_with_typed_address(test_client, mailbox)
     test_client.get("/logout")
@@ -428,6 +436,7 @@ def test_connect_orcid_while_logged_in_with_email(test_client, orcid):
         assert profile.get_orcid() == ORCID_ID
 
 
+@pytest.mark.opens_accounts
 def test_disconnecting_orcid_stops_it_from_signing_in_to_the_account(
     test_client, orcid
 ):
@@ -630,6 +639,7 @@ def test_the_button_carries_no_inline_style(test_client):
     assert "style=" not in _tag_with_class(html, "btn-orcid")
 
 
+@pytest.mark.opens_accounts
 def test_an_account_orcid_opened_sets_a_password_before_disconnecting_it(
     test_client, orcid, mailbox
 ):

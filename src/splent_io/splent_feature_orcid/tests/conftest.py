@@ -7,7 +7,26 @@ from flask import redirect
 # signup (identities' registration_is_open), which orcid does not require.
 # The tests that open one run with signup, and the neutral app of the
 # release gate holds it because the tests import it.
-from splent_io.splent_feature_signup import signup_bp  # noqa: F401
+try:
+    from splent_io.splent_feature_signup import signup_bp  # noqa: F401
+except ImportError:  # a product without signup, which skips those tests
+    pass
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "opens_accounts: opens an account through the provider, skipped on a "
+        "product without signup",
+    )
+
+
+@pytest.fixture(autouse=True)
+def _signup_it_needs(request):
+    if request.node.get_closest_marker("opens_accounts") is None:
+        return
+    if "signup" not in request.getfixturevalue("test_app").blueprints:
+        pytest.skip("this product does not install signup")
 
 #: Who signs in, unless a test says otherwise: what ORCID's userinfo
 #: endpoint answers for an iD with a valid check digit.
