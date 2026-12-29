@@ -28,6 +28,7 @@ def _signup_it_needs(request):
     if "signup" not in request.getfixturevalue("test_app").blueprints:
         pytest.skip("this product does not install signup")
 
+
 #: Who signs in, unless a test says otherwise: what ORCID's userinfo
 #: endpoint answers for an iD with a valid check digit.
 USERINFO = {
